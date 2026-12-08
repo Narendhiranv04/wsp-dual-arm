@@ -1,0 +1,38 @@
+# Private and generated material never belongs in this public repo
+*PRIVATE*
+*.env
+.env*
+secrets*
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.vscode/
+.idea/
+# Heavy research artifacts live in the external work root
+outputs/
+runs/
+models/
+data/
+datasets/
+cache/
+logs/
+patches/
+third_party/
+*.gguf
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.npz
+*.npy
+*.h5
+*.hdf5
+*.zarr
+*.tar
+*.tar.gz
+*.zip
+*.mp4

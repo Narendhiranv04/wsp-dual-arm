@@ -1,0 +1,86 @@
+"""Single entrypoint. P0b: `python -m wsp.cli toy` prints the synthetic compiler report."""
+import argparse
+
+import numpy as np
+
+from wsp import toy
+from wsp.edit import cast_check, contrast_edit
+
+
+def _rep(name, r):
+    print(f"[{name}] protected rank {r.protected_rank}, editable rank {r.editable_rank}, "
+          f"editable sv {np.round(r.editable_sv, 6).tolist()}")
+    print(f"  target residual {r.target_residual_before:.3e} -> {r.target_residual:.3e}, "
+          f"protected residual {r.protected_residual:.3e}, ||dW||/||W|| {r.rel_norm:.4f}, "
+          f"changed params {r.n_changed}, infeasible {r.infeasible}")
+    for n in r.notes:
+        print("  note:", n)
+
+
+def _summ(name, W):
+    s = toy.summarize(W)
+    print(f"  {name:14s} per unit delay: indep vR<-Lhold {s['ind_vR_per_Lhold']:+.4f}, vL<-Rhold "
+          f"{s['ind_vL_per_Rhold']:+.4f} | handover vR<-Lhold {s['hand_vR_per_Lhold']:+.4f}, vL<-Rhold "
+          f"{s['hand_vL_per_Rhold']:+.4f} | relL change if receiver held "
+          f"{s['release_change_if_receiver_held']:+.4f} | local max |resp| {s['local_max_response_to_Rhold']:.1e}")
+    print(f"  {'':14s} local [vL,vR,relL] {np.round(s['local_actions'], 4).tolist()} | indep normal "
+          f"{np.round(s['ind_normal_actions'], 4).tolist()}")
+
+
+def run_toy():
+    print("== 03_METHOD worked example (one output row) ==")
+    W = np.array([[0.5, 0.5, 0.0]])
+    hn, hd = np.array([1.0, 1, 0]), np.array([1.0, 0, 1])
+    r = contrast_edit(W, (hd - hn)[:, None], np.zeros((1, 1)), Hp=hn[:, None])
+    _rep("method-doc toy", r)
+    print("  dW", np.round(r.dW, 6).tolist(), "| normal", (W + r.dW) @ hn, "delayed", (W + r.dW) @ hd)
+
+    print("\n== Synthetic dual-arm policy (SYNTHETIC; units", toy.UNITS, ") ==")
+    Hc, C, Hp = toy.build_problem()
+    edits = {"protected": contrast_edit(toy.W0, Hc, C, Hp),
+             "unconstrained": contrast_edit(toy.W0, Hc, C),
+             "ridge 1e-2": contrast_edit(toy.W0, Hc, C, Hp, ridge=1e-2),
+             "ridge 1e-1": contrast_edit(toy.W0, Hc, C, Hp, ridge=1e-1)}
+    xs, tgt, cur = toy.single_state_problem()
+    edits["single-state"] = contrast_edit(toy.W0, xs, tgt)
+    edits["single+protect"] = contrast_edit(toy.W0, xs, tgt, Hp)
+    _summ("baseline", toy.W0)
+    for k, r in edits.items():
+        _rep(k, r)
+        print(f"  ||dW H_p|| on the shared protected set: {np.linalg.norm(r.dW @ Hp):.3e}")
+        _summ(k, toy.W0 + r.dW)
+    print("  protected dW (rows vL,vR,relL x units):\n", np.round(edits["protected"].dW, 6))
+    print("  single-state target: vL(held) ", round(cur[0], 4), "->", round(tgt[0, 0], 4))
+
+    print("\n== Infeasible: the contrast's own states are also protected ==")
+    Hc2, C2, Hp2 = toy.build_problem(protect_target=True)
+    _rep("full overlap", contrast_edit(toy.W0, Hc2, C2, Hp2))
+    g = np.random.default_rng(1)
+    Hc3 = g.standard_normal((12, 3))
+    _rep("overlap, protected rank < d", contrast_edit(g.standard_normal((4, 12)), Hc3, g.standard_normal((4, 3)),
+                                                      np.hstack([Hc3 @ g.standard_normal((3, 3)), g.standard_normal((12, 4))])))
+
+    print("\n== Precision (weights stored in low precision; activations float64) ==")
+    rng = np.random.default_rng(0)
+    Wr, Hpr = rng.standard_normal((6, 32)), rng.standard_normal((32, 20))
+    Hcr, Cr = rng.standard_normal((32, 4)), rng.standard_normal((6, 4))
+    rr = contrast_edit(Wr, Hcr, Cr, Hpr)
+    _rep("random dense 6x32", rr)
+    for name, W0, r, H in (("toy policy", toy.W0, edits["protected"], Hp), ("random dense", Wr, rr, Hpr)):
+        for dt in ("float32", "float16", "bfloat16"):
+            d, b, n, ok = cast_check(W0, r.dW, H, dt)
+            print(f"  {name:12s} {dt:8s} max protected drift {d:.3e} (bound {b:.3e}, within {ok}); "
+                  f"stored params changed {n}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="wsp")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("toy", help="synthetic contrast-edit demonstration (no robot, no data)")
+    a = p.parse_args(argv)
+    if a.cmd == "toy":
+        run_toy()
+
+
+if __name__ == "__main__":
+    main()
