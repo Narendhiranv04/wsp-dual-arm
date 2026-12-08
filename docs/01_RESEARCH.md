@@ -31,6 +31,8 @@ H3. A persistent, budgeted edit constructed from dependency-specific contrasts a
 H4. The same edit (no refit or task-specific mask) transfers to a different task in the same dependency family and/or a novel role/timing context within the same shared checkpoint.
 H5. The same *operator*, not necessarily the same weights, works on ACT and π0.5. Separate calibration and architecture adapters are allowed and reported. Cross-model generalization means method transfer, not tensor reuse.
 
+H6. The WSP *algorithm* (contrast/protection construction, compiler, validation protocol) applies unchanged to two embodiments with different arm DoF: dual ALOHA-AgileX (6+1 per arm) and dual Franka Panda (7+1 per arm; the real target platform is dual xArm7, also 7-DoF). This is mandatory. Separate per-embodiment policies, calibration sets and edits are expected. Directly transferring an *identical patch* across embodiments is optional and only meaningful for one shared cross-embodiment checkpoint with a common action space; report it separately and never as evidence for H6.
+
 Null outcomes are valid: no baseline defect, lack of observable information, no separable latent direction, no safe editable direction, a simpler action guard matching performance, or opposite effects on held-out episodes. Record which failed and why.
 
 ## Policy architecture decision
@@ -42,7 +44,7 @@ Primary target: **one unified dual-arm actor per policy family**, ideally task-c
 - A tiny deterministic MLP is a unit test of the compiler, not a third robot policy or headline result.
 
 ## Scope of the first prototype
-Eight tasks in one simulator, phased as three discovery tasks plus family-transfer and preservation tasks. Start with independent delays; progress to necessary event gating and spatial coupling only after measuring real failure modes. Require both target policy families to complete an edit-or-documented-negative outcome on the selected primary problem; the goal is a working targeted edit for both, not a guarantee. Expand only when the basic causal chain is demonstrated. See the benchmark and roadmap for gates.
+Eight tasks in one simulator, on two embodiments (owner revision, 2026-12-09), phased as three discovery tasks plus family-transfer and preservation tasks. Start with independent delays; progress to necessary event gating and spatial coupling only after measuring real failure modes. Require both target policy families to complete an edit-or-documented-negative outcome on the selected primary problem; the goal is a working targeted edit for both, not a guarantee. Expand only when the basic causal chain is demonstrated. See the benchmark and roadmap for gates.
 
 ## Proposed contribution, not established novelty
 A coordination-contrast, preservation-constrained **weight allocation** procedure that chooses where and how much of a frozen policy's weights to change using causal response, dependency-specific constraints, and finite-sample feasibility. Unlike generic low-rank repair, the target is a relationship between arm responses in matched counterfactual states, not merely an action label at one state. Unlike a B51-style new interaction architecture, the target is a pre-existing computation. This is a candidate combination to compare against prior WSP/ROME/AlphaEdit/robot repair; a novelty claim requires verifying closest papers and empirical advantage. See `03_METHOD.md`.

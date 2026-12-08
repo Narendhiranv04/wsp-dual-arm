@@ -43,3 +43,22 @@ Single 48 GB Blackwell GPU, compute capability 12.0 (sm_120), driver supporting 
 | RoboTwin CUDA extensions | pytorch3d (stable), cuRobo v0.7.8 | **UNVERIFIED** | The installer builds them from source: they also need a CUDA 12.8 toolkit matching torch cu128. |
 
 Disk measured: three test environments 4.8 + 6.6 + 7.7 GB, Python builds 0.18 GB; work root ~20 GB total. The pinned 2.4.1 environment is diagnostic only and can be deleted. Measured download speeds vary by source (≈0.2 MB/s from GitHub release assets; ≈1–4.5 MB/s from PyPI, PyTorch and Hugging Face), so large downloads need hours and must be planned. The openpi test environment is a minimal resolution, not the locked one (numpy 2.4.6 vs lock 1.26.4; nvcc 12.9.86 vs 12.9.41); the real π0.5 stack must use `uv sync --frozen`.
+
+## Measured toolkit and simulator stack (P0b-T/P1a, 2026-12-09)
+User-space CUDA 12.8 toolkit from conda-forge via micromamba 2.10.0 (`cuda-nvcc 12.8.93`, dev libraries, `cuda-cuobjdump`, CMake 4.5.1, ninja); host compiler is the system gcc 13.3. The 2.4.1 diagnostic environment was deleted after preserving its record. Smoke tests: `scripts/smoke_gpu.py {nvcc|ext}`.
+
+| Component | Version | Status | Evidence / caveat |
+|---|---|---|---|
+| nvcc → sm_120 | 12.8.93 | **PASS** | saxpy compiled with `-gencode arch=compute_120,code=sm_120`; cuobjdump shows only sm_120 SASS; executes with abs. error 0. |
+| pytorch3d | source @ 75ebeea | **PASS** | Built against torch 2.7.1+cu128; KNN matches an FP64 reference exactly. Build needs `CPATH`/`LIBRARY_PATH` → `targets/x86_64-linux/{include,lib}` (conda-forge layout). |
+| cuRobo | v0.7.8 (d64c4b0) | **PASS** | Built from source; IK on the bundled Franka: 64/64 solved, max position error 1.4e-5 m. |
+| NVIDIA Warp | 1.11.1 | **PASS (pinned)** | Warp ≥1.13 removed `warp.torch`, which cuRobo v0.7.8 imports: an unpinned install (1.19) broke every expert planner call. |
+| RoboTwin 2.0 | 1170211 (XPolicyLab e17e8b0) | **PASS** | Expert collection on ALOHA-AgileX and dual Franka for three tasks; peak VRAM 5.0–7.7 GB per process. |
+| SAPIEN denoiser | OIDN 2.0.1 (bundled) | **FAIL (observed)** | `OIDN Error: unsupported device type: CUDA` on Blackwell; frames equal undenoised ray tracing (32 spp, grainy). OptiX denoiser works (high-frequency noise 0.0054 → 0.0002). Decision needed before policy data is generated. |
+
+Recorded deviations from upstream RoboTwin: torch 2.4.1 → 2.7.1+cu128 (torchvision 0.22.1); `setuptools<80`; `warp-lang==1.11.1`; excluded `azure`, `azure-ai-inference`, `openai`, `wandb` (only used by an optional description agent) and the pip package `ffmpeg` (binary from conda-forge instead); upstream install-time sed patches applied as-is (including mplib's removed `or collide` check); background textures (≈11 GB, only for `random_background`) not downloaded. Embodiment and object assets are pinned to a Hugging Face dataset revision with verified hashes.
+
+Disk measured (work root ≈40 GB): RoboTwin env 9.1 GB, openpi env 7.8 GB, CUDA toolkit 4.1 GB, ffmpeg 0.6 GB, upstream sources and unpacked assets 7.0 GB, asset archives 3.7 GB, caches 7.4 GB (uv's cache still holds the deleted env's wheels), 18 expert demos 0.46 GB.
+
+### π0.5 on Franka (P1a investigation)
+The released RoboTwin π0.5 checkpoint (`RoboTwin-lerobot_v30-aloha_agilex-joint-0`, Orbax/JAX, step 29999, 12.4 GB) is ALOHA-AgileX only; no Franka or dual-Franka π0.5 RoboTwin checkpoint was found. openpi pads actions to 32 dims, so 16-D dual-Franka fits the model, but it needs fine-tuning from the base checkpoint with new norm stats and new input/output transforms (the ALOHA transforms assume 14-D). Third-party ACT RoboTwin checkpoints on Hugging Face (single-task, about 100 GB each, no license) do not cover `pick_dual_bottles` or `handover_block`; ACT must be trained by us on both embodiments.

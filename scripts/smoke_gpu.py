@@ -1,9 +1,11 @@
-"""GPU compatibility smoke tests (P0b-S). Usage: python smoke_gpu.py {torch|jax|sapien} [out_dir]
+"""GPU compatibility smoke tests (P0b-S/P0b-T). Usage: python smoke_gpu.py {torch|jax|sapien|nvcc|ext} [out_dir]
 
 Each test prints versions, PASS/FAIL lines and a final JSON summary. No project imports, so it can run
 inside any isolated environment. Results are diagnostics, not research evidence.
 """
 import json
+import os
+import subprocess
 import sys
 import time
 
@@ -122,10 +124,74 @@ def smoke_sapien(out_dir):
             fh.write(b"P6 320 240 255\n" + rgb.tobytes())
 
 
+CU = r"""#include <cstdio>
+__global__ void saxpy(int n, float a, const float* x, float* y) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) y[i] = a * x[i] + y[i]; }
+int main() { const int n = 1 << 20; float *x, *y; cudaMallocManaged(&x, n * 4); cudaMallocManaged(&y, n * 4);
+  for (int i = 0; i < n; i++) { x[i] = 1.0f; y[i] = (float)i; }
+  saxpy<<<(n + 255) / 256, 256>>>(n, 2.0f, x, y); cudaError_t e = cudaDeviceSynchronize();
+  double err = 0; for (int i = 0; i < n; i++) { double d = y[i] - (2.0 + i); err += d < 0 ? -d : d; }
+  int dev; cudaDeviceProp p; cudaGetDevice(&dev); cudaGetDeviceProperties(&p, dev);
+  printf("status=%s sm=%d%d abs_err=%g\n", cudaGetErrorString(e), p.major, p.minor, err); return e != cudaSuccess; }
+"""
+
+
+def smoke_nvcc(out_dir):
+    """Compile a CUDA kernel for sm_120 only (no PTX fallback), run it, inspect the embedded SASS arch."""
+    src, exe = os.path.join(out_dir, "saxpy.cu"), os.path.join(out_dir, "saxpy")
+    with open(src, "w") as fh:
+        fh.write(CU)
+    print(subprocess.run(["nvcc", "--version"], capture_output=True, text=True).stdout.strip().splitlines()[-1])
+    c = subprocess.run(["nvcc", "-gencode", "arch=compute_120,code=sm_120", "-o", exe, src],
+                       capture_output=True, text=True)
+    check("nvcc_compile_sm120", c.returncode == 0, c.stderr.strip()[:300])
+    if c.returncode == 0:
+        arch = subprocess.run(["cuobjdump", "--list-elf", exe], capture_output=True, text=True).stdout
+        check("binary_is_sm120_only", "sm_120" in arch and "compute_" not in arch, arch.strip()[:200])
+        r = subprocess.run([exe], capture_output=True, text=True)
+        check("kernel_runs_correctly", r.returncode == 0 and "abs_err=0" in r.stdout, r.stdout.strip())
+
+
+def smoke_ext():
+    """Compiled CUDA extensions used by RoboTwin: pytorch3d KNN vs FP64 reference; cuRobo FK + batched IK."""
+    import torch
+    from pytorch3d.ops import knn_points
+    g = torch.Generator(device="cuda").manual_seed(0)
+    p1, p2 = torch.rand(2, 2048, 3, device="cuda", generator=g), torch.rand(2, 4096, 3, device="cuda", generator=g)
+    _, idx, _ = knn_points(p1, p2, K=4)
+    D64 = torch.cdist(p1.double(), p2.double()).pow(2)
+    err = (D64.gather(-1, idx) - D64.topk(4, largest=False).values).abs().max().item()
+    check("pytorch3d_knn_cuda", err == 0.0 and idx.is_cuda, f"max fp64 kth-dist gap={err:.1e}")
+    from curobo.types.base import TensorDeviceType
+    from curobo.types.math import Pose
+    from curobo.types.robot import RobotConfig
+    from curobo.util_file import get_robot_configs_path, join_path, load_yaml
+    from curobo.wrap.reacher.ik_solver import IKSolver, IKSolverConfig
+    import warp as wp                                          # cuRobo's mesh world uses wp.torch.*
+    wp.init()
+    dev = wp.torch.device_from_torch(torch.device("cuda:0"))   # as cuRobo passes it
+    check("warp_torch_interop", str(dev).startswith("cuda"), f"warp {wp.config.version} -> {dev}")
+    ta = TensorDeviceType()
+    rc = RobotConfig.from_dict(load_yaml(join_path(get_robot_configs_path(), "franka.yml"))["robot_cfg"], ta)
+    ik = IKSolver(IKSolverConfig.load_from_robot_config(rc, None, rotation_threshold=0.05, position_threshold=0.005,
+                  num_seeds=20, self_collision_check=False, self_collision_opt=False, tensor_args=ta, use_cuda_graph=False))
+    q = ik.sample_configs(64)
+    st = ik.fk(q)
+    gp, gq = st.ee_position.clone(), st.ee_quaternion.clone()      # fk reuses its output buffers
+    res = ik.solve_batch(Pose(gp, gq))
+    ok = res.success.view(-1)
+    pe = (ik.fk(res.solution[:, 0].clone()).ee_position.clone() - gp).norm(dim=-1)
+    check("curobo_ik_cuda", int(ok.sum()) == 64 and pe[ok].max().item() < 0.005,
+          f"success={int(ok.sum())}/64 max_pos_err={pe[ok].max().item():.1e} m")
+    R["peak_alloc_MiB"] = round(torch.cuda.max_memory_allocated() / 2**20, 1)
+
+
 if __name__ == "__main__":
     which = sys.argv[1]
+    out = sys.argv[2] if len(sys.argv) > 2 else ""
     try:
-        {"torch": smoke_torch, "jax": smoke_jax}.get(which, lambda: smoke_sapien(sys.argv[2] if len(sys.argv) > 2 else ""))()
+        {"torch": smoke_torch, "jax": smoke_jax, "ext": smoke_ext, "nvcc": lambda: smoke_nvcc(out or ".")}.get(
+            which, lambda: smoke_sapien(out))()
     except Exception as ex:
         check(f"{which}_import_or_setup", False, repr(ex)[:400])
     print("SUMMARY", json.dumps(R))

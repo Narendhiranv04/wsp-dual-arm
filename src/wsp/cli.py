@@ -77,9 +77,19 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="wsp")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("toy", help="synthetic contrast-edit demonstration (no robot, no data)")
+    rt = sub.add_parser("robotwin", help="P1a RoboTwin probe; run from the RoboTwin checkout")
+    rt.add_argument("--task", required=True)
+    rt.add_argument("--config", required=True)
+    rt.add_argument("--seeds", type=int, nargs="+", required=True)
+    rt.add_argument("--out", required=True)
+    rt.add_argument("--delays-s", type=float, nargs="+", default=[0.25, 0.5, 1.0, 2.0])
+    rt.add_argument("--video-seed", type=int, default=None)
     a = p.parse_args(argv)
     if a.cmd == "toy":
         run_toy()
+    elif a.cmd == "robotwin":
+        from wsp import robotwin
+        robotwin.main(a.task, a.config, a.seeds, a.out, a.delays_s, a.video_seed)
 
 
 if __name__ == "__main__":
