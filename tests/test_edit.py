@@ -22,7 +22,9 @@ def test_exact_when_consistent_and_protection_exact():
     W, Hp, Hc, C = rand(0, 6, 32), rand(1, 32, 20), rand(2, 32, 4), rand(3, 6, 4)
     r = contrast_edit(W, Hc, C, Hp)
     assert r.protected_rank == 20 and r.editable_rank == 4
-    assert r.target_residual < 1e-12 * r.target_residual_before
+    assert r.target_residual < 1e-12 * r.target_residual_before and r.status == "full"
+    done = contrast_edit(W + r.dW, Hc, C, Hp)                     # re-requesting a met contrast
+    assert done.status == "already_satisfied" and done.n_changed == 0
     assert np.linalg.norm(r.dW @ Hp) < 1e-12 * np.linalg.norm(W)
 
 
@@ -38,7 +40,7 @@ def test_minimum_norm_among_exact_solutions():
 def test_least_squares_when_target_outside_editable_space():
     W, Hp, Hc, C = rand(8, 2, 6), rand(9, 6, 4), rand(10, 6, 5), rand(11, 2, 5)
     r = contrast_edit(W, Hc, C, Hp)                               # 5 targets, editable rank <= 2
-    assert r.editable_rank == 2 and r.target_residual > 1e-3
+    assert r.editable_rank == 2 and r.target_residual > 1e-3 and r.status == "partial"
     assert np.linalg.norm(r.dW @ Hp) < 1e-12
     Z = Hc - Hp @ np.linalg.lstsq(Hp, Hc, rcond=None)[0]
     D = C - W @ Hc
@@ -52,7 +54,7 @@ def test_infeasible_when_contrast_inside_protected_span(extra):
     Hc = rand(12, 12, 3)
     Hp = np.hstack([Hc @ rand(13, 3, 3), rand(14, 12, extra)]) if extra else np.eye(12)
     r = contrast_edit(rand(15, 4, 12), Hc, rand(16, 4, 3), Hp)
-    assert r.infeasible and r.editable_rank == 0 and r.n_changed == 0
+    assert r.infeasible and r.status == "infeasible" and r.editable_rank == 0 and r.n_changed == 0
     assert r.target_residual == r.target_residual_before
 
 

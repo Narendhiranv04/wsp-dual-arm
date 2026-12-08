@@ -32,6 +32,15 @@ This extends ordinary low-rank fitting to *paired differences*; the algebra itse
 ### Concrete toy example (for understanding, not empirical evidence)
 Suppose h normal=(1,1,0), h delayed=(1,0,1), and right-arm velocity row W=(0.5,0.5,0). Normal velocity is 1, delayed is 0.5. Desired delayed-minus-normal contrast is 0, so D=+0.5. Protect the normal activation. Hc=(0,-1,1); its projection onto the orthogonal complement of h normal is (0.5,-0.5,1). The minimum-norm row edit is (1/6,-1/6,1/3). It keeps normal velocity at 1 and raises delayed velocity to 1. A real policy needs causal evidence that such differences reflect irrelevant opposite-arm progress, and multiple protected contexts including handovers. Do not interpret the toy feature indices as actual neuron identities.
 
+### Retained observations from the synthetic prototype (P0b, synthetic only)
+1. The synthetic policy shows mathematical feasibility of the operator, not learned or emergent robot coordination.
+2. Its clean, context-specific editable units were assumed by construction. Whether such editable directions exist in ACT and π0.5 is an open research question (P2).
+3. The P0b single-action baseline received fewer behavioural constraints than the contrast edit, so it is not a fair superiority test. Compare absolute-action and contrast editing with identical calibration data, output channels, protection sets and parameter budgets.
+4. When the matched normal activation `h(x)` is exactly protected, a contrast target `ΔW(h(x̃)-h(x)) = d` and an absolute-action target `ΔW h(x̃) = d` are the same constraint, because `ΔW h(x) = 0`. Any advantage of contrast editing must therefore come from what is specified and protected, not from the algebra.
+5. Dense FP16/BF16 edits drift measurably on protected inputs. Staying within a rounding bound is not evidence of behavioural preservation.
+6. Real-policy edits must be verified on the actually stored and freshly reloaded checkpoint, in native inference precision.
+7. Every solve reports one status: `already_satisfied` (no change requested), `full` (target met within tolerance), `partial` (least-squares or ridge residual remains) or `infeasible` (no editable direction outside the protected span).
+
 ## D. Candidate novelty: how to allocate a global edit budget across groups
 Instead of selecting an arbitrary fixed layer or distributing weight magnitude uniformly, use measured forward causal response and protected leakage. The following is a proposed, testable extension; build only after the exact affine baseline works. The budget measures **effective changed scalar parameters and relative per-tensor Frobenius norm**, plus rank, not merely the number of stored low-rank factors. A dense rank-one update can change every element. Report both patch storage size and actual changed scalar count. Quantify realized change after casting and reload.
 

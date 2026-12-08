@@ -12,7 +12,7 @@ def _rep(name, r):
           f"editable sv {np.round(r.editable_sv, 6).tolist()}")
     print(f"  target residual {r.target_residual_before:.3e} -> {r.target_residual:.3e}, "
           f"protected residual {r.protected_residual:.3e}, ||dW||/||W|| {r.rel_norm:.4f}, "
-          f"changed params {r.n_changed}, infeasible {r.infeasible}")
+          f"changed params {r.n_changed}, status {r.status}")
     for n in r.notes:
         print("  note:", n)
 

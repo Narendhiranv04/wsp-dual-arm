@@ -39,6 +39,7 @@ class EditReport:
     n_changed: int                 # scalar parameters with dW != 0
     infeasible: bool               # no editable direction exists (Z == 0) while D != 0
     notes: list = field(default_factory=list)
+    status: str = ""               # already_satisfied | full | partial | infeasible
 
 
 def contrast_edit(W, Hc, C_desired, Hp=None, rows=None, ridge=0.0, rtol=1e-10, clean=1e-12):
@@ -73,13 +74,16 @@ def contrast_edit(W, Hc, C_desired, Hp=None, rows=None, ridge=0.0, rtol=1e-10, c
         Zpinv = (Vt[keep].T / s[keep]) @ U[:, keep].T      # n x d
         dW_rows = D @ Zpinv
     dW_rows = project_out(Up, dW_rows.T).T                  # right-multiply by P (exact protection)
+    satisfied = np.linalg.norm(D) <= 1e-10 * max(np.linalg.norm(C[rows]), 1.0)
+    if satisfied:                                           # nothing requested: do not fit noise
+        dW_rows = np.zeros_like(dW_rows)
     if dW_rows.size and np.abs(dW_rows).max() > 0:
         dW_rows[np.abs(dW_rows) <= clean * np.abs(dW_rows).max()] = 0.0
     dW = np.zeros_like(W)
     dW[rows] = dW_rows
     res = float(np.linalg.norm((W[rows] + dW_rows) @ Hc - C[rows]))
     res0 = float(np.linalg.norm(D))
-    infeasible = zrank == 0 and res0 > 0
+    infeasible = zrank == 0 and not satisfied
     if infeasible:
         notes.append("desired contrast lies entirely in the protected span: the only feasible edit is zero")
     elif res > 1e-8 * max(res0, 1.0):
@@ -87,10 +91,13 @@ def contrast_edit(W, Hc, C_desired, Hp=None, rows=None, ridge=0.0, rtol=1e-10, c
                      "D is not in the row space of Z: least-squares fit, target not met exactly")
     if Up.shape[1] == W.shape[1]:
         notes.append("protected activations span all of R^d")
+    tol = 1e-8 * max(res0, 1.0)
+    status = ("already_satisfied" if satisfied else "infeasible" if infeasible
+              else "full" if res <= tol else "partial")
     return EditReport(dW, rows, Up.shape[1], sp, zrank, sz, res, res0,
                       float(np.linalg.norm(dW @ Hp)) if Hp.size else 0.0,
                       float(np.linalg.norm(dW) / max(np.linalg.norm(W), 1e-300)),
-                      int(np.count_nonzero(dW)), bool(infeasible), notes)
+                      int(np.count_nonzero(dW)), bool(infeasible), notes, status)
 
 
 def to_bfloat16(x):
