@@ -39,10 +39,17 @@ def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), ho
     states, lay, instr = D.states_along(env, seed, exec_cmds, need)
     shapes = D.image_shapes(pol)
 
+    tok = {}
+    h = pol.model.encoder.register_forward_pre_hook(
+        lambda m, a, k: tok.update(x=a[0][:, 0].detach().float().cpu().numpy(),
+                                   pos=k["pos_embed"][:, 0].detach().float().cpu().numpy()), with_kwargs=True)
+
     def run(batch):
         with P.Capture(pol, capture) as cap:
             norm, phys = P.infer(pol, pre, post, batch)
-        return norm[:horizon], phys[:horizon], {n: v[-1][0][0, :horizon].numpy() for n, v in cap.data.items()}
+        acts = {n: v[-1][0][0, :horizon].numpy() for n, v in cap.data.items()}
+        acts["tokens"], acts["pos"] = tok["x"], tok["pos"]
+        return norm[:horizon], phys[:horizon], acts
 
     out = []
     for t in qs:
@@ -77,7 +84,24 @@ def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), ho
                         _, p_phys, _ = run(b)
                         rec[f"attr_{name}"] = float(np.abs(p_phys[:, ro[:-1]] - b_phys[:, ro[:-1]]).max())
                 out.append(rec)
+    h.remove()
     return out
+
+
+def replay(pol, tokens, pos, horizon=30, batch=64):
+    """Exact ACT forward from stored encoder input tokens [n, S, D] (+ pos [S, D]): normalized actions [n, T, A].
+    The decoder input is all zeros, so observations reach the actions only through these tokens."""
+    m, out = pol.model, []
+    dev = next(pol.parameters()).device
+    pe = torch.as_tensor(pos, dtype=torch.float32, device=dev)[:, None]
+    with torch.inference_mode():
+        for i in range(0, len(tokens), batch):
+            x = torch.as_tensor(np.asarray(tokens[i:i + batch], np.float32), device=dev).transpose(0, 1)
+            enc = m.encoder(x, pos_embed=pe)
+            dec = m.decoder(torch.zeros((m.config.chunk_size, x.shape[1], m.config.dim_model), device=dev), enc,
+                            encoder_pos_embed=pe, decoder_pos_embed=m.decoder_pos_embed.weight.unsqueeze(1))
+            out.append(m.action_head(dec.transpose(0, 1))[:, :horizon].double().cpu().numpy())
+    return np.concatenate(out)
 
 
 def progress(phys, rows, goal):
@@ -93,9 +117,15 @@ def load_pairs(files):
     for f in files:
         z = np.load(f)
         meta += [json.loads(m) for m in z["meta"]]
-        for k in ("base_h", "cf_h", "base_norm", "cf_norm", "base_phys", "cf_phys"):
-            arrs.setdefault(k, []).append(z[k])
-    return meta, {k: np.concatenate(v) for k, v in arrs.items()}
+        for k in ("base_h", "cf_h", "base_norm", "cf_norm", "base_phys", "cf_phys", "base_tok", "cf_tok"):
+            if k in z:
+                arrs.setdefault(k, []).append(z[k])
+        if "pos" in z:
+            arrs["pos"] = [z["pos"][None]]
+    out = {k: np.concatenate(v) for k, v in arrs.items()}
+    if "pos" in out:
+        out["pos"] = out["pos"][0]
+    return meta, out
 
 
 def columns(arr, idx):

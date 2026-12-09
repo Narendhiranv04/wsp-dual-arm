@@ -13,7 +13,7 @@ import time
 import numpy as np
 import yaml
 
-from . import agent, contrast as C, operators as O
+from . import agent, allocate as AL, contrast as C, operators as O
 from .edit import contrast_edit
 
 ROOT = os.environ.get("WSP_WORK_ROOT", ".")
@@ -45,9 +45,10 @@ class Case:
         self.W0 = dict(self.pol.named_parameters())[f"{HEAD}.weight"].detach().double().cpu().numpy()
         self.b0 = dict(self.pol.named_parameters())[f"{HEAD}.bias"].detach().double().cpu().numpy()
         p3 = os.path.join(ROOT, "runs", "p3")
-        self.disc = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs/{task}_s*_pairs.npz")))
-        self.cal = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs_cal/{task}_s*_pairs.npz")))
-        self.val = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs_val/{task}_s*_pairs.npz")))
+        self.disc = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs2/{task}_s*_pairs.npz")))
+        self.cal = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs2_cal/{task}_s*_pairs.npz")))
+        self.val = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs2_val/{task}_s*_pairs.npz")))
+        self._ref = {}
         self.edits, self.budget = {}, {"candidate_edits": 0, "closed_loop": 0}
         os.makedirs(log_dir, exist_ok=True)
 
@@ -68,7 +69,12 @@ class Case:
                           "three camera images -> ResNet-18 feature tokens, shared by both arms",
                           "action_head: Linear(512 -> 16) applied to each of the chunk tokens (affine, last layer)",
                           "actions are normalized (MEAN_STD); physical = mean + std * output"],
-                "module_param_counts": {k: v for k, v in sorted(mods.items(), key=lambda kv: -kv[1])[:14]}}
+                "module_param_counts": {k: v for k, v in sorted(mods.items(), key=lambda kv: -kv[1])[:14]},
+                "editable_groups": {g: list(AL.weight_of(self.pol, g)[1][AL.weight_of(self.pol, g)[2]].shape)
+                                    for g in AL.ALL_GROUPS},
+                "group_note": "'...value' groups are the value-projection rows of an existing attention in_proj_weight",
+                "decoder_note": "decoder input is all zeros: observations reach actions only via cross-attention to "
+                                "the encoder memory, then the decoder FFN (linear1, linear2), norms and action_head"}
 
     def inspect_tensor(self, name):
         p = dict(self.pol.named_parameters()).get(name)
@@ -197,10 +203,11 @@ class Case:
             return {"error": "operator must be protected_contrast | alphaedit | memit | rank_one | leace"}
         self.budget["candidate_edits"] += 1
         eid = f"E{len(self.edits) + 1:02d}_{operator}_{lagging_arm}"
-        self.edits[eid] = {"dW": dW, "db": db, "operator": operator, "lagging_arm": lagging_arm, "rows": rows.tolist(),
+        tensors = {f"{HEAD}.weight": dW, **({f"{HEAD}.bias": db} if db.any() else {})}
+        self.edits[eid] = {"tensors": tensors, "operator": operator, "lagging_arm": lagging_arm, "rows": rows.tolist(),
                            "strength": strength, "protect_tol": protect_tol, "ridge": ridge}
-        pred_cal = C.evaluate_head_edit(self.W0, dW, meta, A, lagging_arm)
-        pred_disc = C.evaluate_head_edit(self.W0, dW, *self.disc, lagging_arm)
+        pred_cal = self.offline(tensors, self.cal, lagging_arm)
+        pred_disc = self.offline(tensors, self.disc, lagging_arm)
         return {"edit_id": eid, "operator": operator, "tensor": f"{HEAD}.weight" + (" and .bias" if db.any() else ""),
                 "rows_changed": rows.tolist(), "changed_scalars": int(np.count_nonzero(dW) + np.count_nonzero(db)),
                 "changed_fraction_of_policy": float((np.count_nonzero(dW) + np.count_nonzero(db)) /
@@ -211,15 +218,68 @@ class Case:
                 "predicted_on_calibration_fit": pred_cal, "predicted_on_discovery_heldout": pred_disc}
 
     def compose_edits(self, edit_ids):
+        """Sum edits (e.g. one per lagging direction). Overlapping tensors add; the evaluator measures the result."""
         ids = [e for e in edit_ids if e in self.edits]
-        rows = [set(self.edits[e]["rows"]) for e in ids]
-        if len(ids) < 2 or any(rows[i] & rows[j] for i in range(len(ids)) for j in range(i + 1, len(ids))):
-            return {"error": "need >= 2 known edits with disjoint rows"}
+        if len(ids) < 2:
+            return {"error": "need >= 2 known edit ids"}
+        tensors = {}
+        for e in ids:
+            for n, d in self.edits[e]["tensors"].items():
+                tensors[n] = tensors.get(n, 0) + d
+        arms = {self.edits[e]["lagging_arm"] for e in ids}
         eid = "C_" + "+".join(ids)
-        self.edits[eid] = {"dW": sum(self.edits[e]["dW"] for e in ids), "db": sum(self.edits[e]["db"] for e in ids),
-                           "operator": "compose", "parts": ids, "lagging_arm": "both",
-                           "rows": sorted(set().union(*rows))}
-        return {"edit_id": eid, "parts": ids, "rows_changed": self.edits[eid]["rows"]}
+        self.edits[eid] = {"tensors": tensors, "operator": "compose", "parts": ids,
+                           "lagging_arm": "both" if len(arms) > 1 else arms.pop()}
+        return {"edit_id": eid, "parts": ids, "tensors": list(tensors)}
+
+    def offline(self, tensors, split, lagging_arm):
+        """Exact replay: contrast ratios (responding arm's rows) per phase and RMS drift of normal outputs."""
+        meta, A = split
+        idx = list(range(len(meta)))
+        key = id(split)
+        if key not in self._ref:
+            self._ref[key] = (AL.outputs(self.pol, A, idx, "base"), AL.outputs(self.pol, A, idx, "cf"))
+        b0, c0 = self._ref[key]
+        b1, c1 = AL.outputs(self.pol, A, idx, "base", tensors), AL.outputs(self.pol, A, idx, "cf", tensors)
+        m0, m1 = AL.metrics(b0, c0, meta, lagging_arm), AL.metrics(b1, c1, meta, lagging_arm)
+        out = {ph: {"ratio": round(float(np.linalg.norm(m1[ph]) / max(np.linalg.norm(m0[ph]), 1e-12)), 4)}
+               for ph in ("approach", "carry") if m0[ph].size}
+        out["normal_drift_rms"] = round(float(np.sqrt(((b1 - b0) ** 2).mean())), 4)
+        out["normal_drift_max"] = round(float(np.abs(b1 - b0).max()), 4)
+        return out
+
+    def patch_activation(self, layer, lagging_arm):
+        if layer not in AL.ALL_GROUPS:
+            return {"error": f"layer must be one of {AL.ALL_GROUPS}"}
+        return {"layer": layer, "fraction_of_contrast_mediated": AL.patch_layer(self.pol, self.disc[1], self.disc[0],
+                                                                                lagging_arm, layer),
+                "definition": "replace this layer's output with its counterfactual output while everything else sees "
+                              "the base input (discovery pairs); 1 = the layer's output carries all of the response"}
+
+    def allocate_weight_edits(self, layers, lagging_arm, directions_per_layer=None, strength=None,
+                              protect_weight=None, max_rel_norm=None):
+        if self.budget["candidate_edits"] >= CRIT[f"{self.task}_act_independent_approach"]["budgets"]["candidate_edits"]:
+            return {"error": "candidate-edit budget exhausted"}
+        bad = [g for g in layers if g not in AL.ALL_GROUPS]
+        if bad or not layers:
+            return {"error": f"layers must be a non-empty subset of {AL.ALL_GROUPS}"}
+        tensors, alloc, pred = AL.allocate(self.pol, self.cal, lagging_arm, layers, k=int(directions_per_layer or 4),
+                                           strength=float(strength or 1.0), lam=float(protect_weight or 10.0),
+                                           max_rel_norm=float(max_rel_norm or 0.05))
+        self.budget["candidate_edits"] += 1
+        eid = f"E{len(self.edits) + 1:02d}_alloc{len(layers)}_{lagging_arm}"
+        self.edits[eid] = {"tensors": tensors, "operator": "response_allocation", "lagging_arm": lagging_arm,
+                           "layers": layers}
+        n = sum(int(np.count_nonzero(v)) for v in tensors.values())
+        return {"edit_id": eid, "allocation": alloc, "changed_scalars": n,
+                "changed_fraction_of_policy": n / sum(p.numel() for p in self.pol.parameters()),
+                "predicted_linear_on_calibration": pred,
+                "exact_replay_on_calibration_fit": self.offline(tensors, self.cal, lagging_arm),
+                "exact_replay_on_discovery_heldout": self.offline(tensors, self.disc, lagging_arm)}
+
+    def list_candidates(self):
+        return {k: {"operator": v["operator"], "lagging_arm": v["lagging_arm"],
+                    "tensors": list(v["tensors"]), "evaluated": "evaluation" in v} for k, v in self.edits.items()}
 
     # ----- evaluator (deterministic) -------------------------------------------------------------------------
     def evaluate_candidate(self, edit_id, closed_loop=None):
@@ -229,7 +289,7 @@ class Case:
             return {"error": "unknown edit"}
         crit = CRIT[f"{self.task}_act_independent_approach"]
         arms = ["left", "right"] if e["lagging_arm"] == "both" else [e["lagging_arm"]]
-        off = {a: C.evaluate_head_edit(self.W0, e["dW"], *self.val, a) for a in arms}
+        off = {a: self.offline(e["tensors"], self.val, a) for a in arms}
         ok = {a: {"approach": off[a]["approach"]["ratio"] <= crit["offline"]["approach_contrast_ratio_max"],
                   "carry": off[a].get("carry", {"ratio": 1})["ratio"] >= crit["offline"]["carry_contrast_ratio_min"],
                   "drift": off[a]["normal_drift_rms"] <= crit["offline"]["normal_drift_rms_max"]} for a in arms}
@@ -249,12 +309,11 @@ class Case:
         from . import duobench as D, policy as P
         e = self.edits[edit_id]
         pol, _, _ = P.load(self.checkpoint, "act")
-        P.write_tensor(pol, f"{HEAD}.weight", e["dW"])
-        if np.any(e["db"]):
-            P.write_tensor(pol, f"{HEAD}.bias", e["db"])
+        for n, d in e["tensors"].items():
+            P.write_tensor(pol, n, d)
         out_dir = os.path.join(ROOT, "models", "edited", f"{self.task}_{edit_id}")
         rec = P.save_edited(pol, self.checkpoint, out_dir, {"edit_id": edit_id, "operator": e["operator"],
-                                                            "tensor": HEAD, "rows": e["rows"]})
+                                                            "tensors": list(e["tensors"])})
         pol2, pre2, post2 = P.load(out_dir, "act")                  # independent reload
         changed = P.changed_params(P.load(self.checkpoint, "act")[0], pol2)
         env = D.make_env(self.task)
@@ -298,8 +357,8 @@ TOOL_SPECS = {
     "subspace_analysis": ("Geometry of the contrast at the action-head input: dimensionality, overlap with normal "
                           "activations and with necessary carry-phase contrasts (discovery split).",
                           {"lagging_arm": {"enum": ["left", "right"]}}),
-    "construct_weight_edit": ("Compute an edit of the action head rows of the arm that responds to `lagging_arm`, "
-                              "fitted on calibration pairs; returns size, rank and predicted effects.",
+    "construct_weight_edit": ("Row-restricted operator edit of model.action_head (the responding arm's rows only), "
+                              "fitted on calibration pairs; returns size, rank and exact-replay effects.",
                               {"operator": {"enum": ["protected_contrast", "alphaedit", "memit", "rank_one", "leace"]},
                                "lagging_arm": {"enum": ["left", "right"]},
                                "strength": {"type": ["number", "null"], "description": "fraction of the contrast to remove (0-1)"},
@@ -307,19 +366,38 @@ TOOL_SPECS = {
                                                "singular-value cutoff (contrast), eigen cutoff (alphaedit), 1/lambda (memit)"},
                                "ridge": {"type": ["number", "null"], "description": "ridge for protected_contrast; larger = "
                                          "smaller weight change, less exact target"}}),
-    "compose_edits": ("Sum candidate edits that change disjoint rows into one candidate.",
+    "patch_activation": ("Causal localization: fraction of the responding arm's contrast mediated by one layer's "
+                         "output (activation patching on exact replay, discovery split).",
+                         {"layer": {"type": "string"}, "lagging_arm": {"enum": ["left", "right"]}}),
+    "allocate_weight_edits": ("Response-based allocation over one or more layers (your choice): rank-one directions "
+                              "per layer from the layer-input contrast, end-to-end responses by central differences, "
+                              "least-squares coefficients penalizing carry-contrast and normal-output changes; "
+                              "fitted on calibration, checked by exact replay. One layer = single-layer edit.",
+                              {"layers": {"type": "array", "items": {"type": "string"}},
+                               "lagging_arm": {"enum": ["left", "right"]},
+                               "directions_per_layer": {"type": ["number", "null"]},
+                               "strength": {"type": ["number", "null"]},
+                               "protect_weight": {"type": ["number", "null"], "description": "weight on preservation "
+                                                  "(carry contrast + normal outputs); default 10"},
+                               "max_rel_norm": {"type": ["number", "null"], "description": "per-tensor relative "
+                                                "Frobenius budget; default 0.05"}}),
+    "list_candidates": ("List registered candidate edits.", {}),
+    "compose_edits": ("Sum candidate edits (e.g. one per lagging direction) into one candidate.",
                       {"edit_ids": {"type": "array", "items": {"type": "string"}}}),
     "evaluate_candidate": ("Deterministic evaluator on the validation split against fixed acceptance criteria; "
                            "closed_loop=true saves, reloads and runs paired rollouts (budget 2).",
                            {"edit_id": {"type": "string"}, "closed_loop": {"type": ["boolean", "null"]}}),
 }
 ROLE_TOOLS = {"analyst": ["inspect_policy", "inspect_tensor"],
-              "investigator": ["measure_coordination", "compare_counterfactuals", "subspace_analysis"],
-              "programmer": ["subspace_analysis", "inspect_tensor", "construct_weight_edit", "compose_edits"],
-              "evaluator": ["evaluate_candidate"]}
+              "investigator": ["measure_coordination", "compare_counterfactuals", "subspace_analysis",
+                               "patch_activation"],
+              "programmer": ["inspect_policy", "patch_activation", "construct_weight_edit", "allocate_weight_edits",
+                             "compose_edits", "list_candidates"],
+              "evaluator": ["list_candidates", "evaluate_candidate"]}
 REQUIRED = {"inspect_tensor": ["name"], "measure_coordination": ["probe"], "compare_counterfactuals": ["lagging_arm"],
             "subspace_analysis": ["lagging_arm"], "construct_weight_edit": ["operator", "lagging_arm"],
-            "compose_edits": ["edit_ids"], "evaluate_candidate": ["edit_id"]}
+            "compose_edits": ["edit_ids"], "evaluate_candidate": ["edit_id"], "patch_activation": ["layer", "lagging_arm"],
+            "allocate_weight_edits": ["layers", "lagging_arm"]}
 
 
 def tools_for(case, role):
@@ -346,12 +424,15 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
                         "hypotheses about the mechanism, each with a numeric prediction and what would refute it. "
                         "Test them with the tools. Return JSON {target, hypotheses:[{claim, prediction, test, "
                         "status: verified|refuted|untested, evidence}]}.",
-        "programmer": "Choose and justify an editing strategy among the operators (consider several), construct "
-                      "candidates, compare their predicted target effect and preservation, and select one or a "
-                      "composition. Return JSON {selected_edit_id, operator_rationale, tensor, parameters_changed, "
+        "programmer": "Choose and justify an editing strategy: which layer(s) (see editable_tensors and "
+                      "patch_activation), which operator (row-restricted action-head operators or response-based "
+                      "allocation over layers you choose), and whether to treat both lagging directions and compose "
+                      "them. Construct candidates within the budget, compare held-out discovery effects against the "
+                      "fixed criteria, and select one. Return JSON {selected_edit_id, operator_rationale, tensor, parameters_changed, "
                       "predicted_behaviour_change, possible_side_effects, preservation_tests}.",
-        "evaluator": "Evaluate the selected candidate with the deterministic evaluator, first offline, then with one "
-                     "closed-loop evaluation if offline criteria pass. You cannot change criteria. Return JSON "
+        "evaluator": "List candidates, evaluate the programmer's selected candidate (or, if none was selected, "
+                     "the best registered one) with the deterministic evaluator, first offline, then with one "
+                     "closed-loop evaluation only if all offline criteria pass. You cannot change criteria. Return JSON "
                      "{edit_id, decision: accept|reject|refine, reasons}."}
     for role in ("analyst", "investigator", "programmer", "evaluator"):
         s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": CRIT[

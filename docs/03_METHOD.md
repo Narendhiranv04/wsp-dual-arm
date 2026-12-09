@@ -89,6 +89,10 @@ Operator library (`src/wsp/operators.py`, forward-only adaptations; targets are 
 
 Measured at the ACT action head on discovery pairs (in-sample dry run, not evidence): the unnecessary approach contrast concentrates in ~20 dimensions but is closely aligned with the necessary carry-phase contrast (principal cosines 0.99, 0.97, 0.94), so operators differ sharply in selectivity. This makes operator choice a genuine decision for the agent rather than a formality.
 
+Exact replay (ACT): the decoder input is all zeros, so actions are a deterministic function of the encoder input tokens (latent, state, 3×49 image tokens). Storing these tokens per counterfactual pair lets any encoder/decoder/head edit be evaluated exactly offline (parity with native inference 9e-7). Measured on carry_pot discovery pairs (activation patching, share of the unnecessary approach contrast carried by one component's output): decoder cross-attention 100% (the only observation→action path), encoder self-attention 19-26% per layer, encoder FFN 16-21% per layer, decoder FFN 14% (≈0% of the necessary carry contrast), action head 100% but entangled with carry. The dependence is distributed, which motivates multi-layer allocation (`src/wsp/allocate.py`; groups: encoder/decoder FFN projections, attention value-projection rows of existing `in_proj_weight`, action head).
+
+Measured offline trade-offs on validation (frozen criteria: approach ≤ 0.75, carry ≥ 0.80, drift ≤ 0.05): action-head operators either keep drift ≤ 0.05 with approach ≥ 0.83 or reach approach 0.33-0.61 with drift 0.14-0.28 (no configuration passes); FFN allocation (cap 0.05-0.1 per tensor, λ = 10) reaches approach 0.83-0.85 with drift ≤ 0.008 and carry ≥ 0.998; value-projection allocation 0.97-0.98. The allocation is preservation-dominated at λ = 10; the remaining trade-off (λ, directions, budgets, layer sets) is left to the agents.
+
 Ablations kept for the paper: a no-agent pipeline with predefined localization and operator, a single-operator agent versus the multi-operator agent, and coordination-aware allocation versus single-layer and uniform allocation.
 
 ## F. Reversible evidence artifact
