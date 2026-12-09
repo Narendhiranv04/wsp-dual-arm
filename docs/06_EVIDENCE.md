@@ -19,6 +19,28 @@ The attached research review (WSP_review.pdf) is the background bibliography, no
 | 13 | B15 Cooperative Dual Task-Space (Adorno et al., IROS 2010); B31 Coupling Movement Primitives (DOI 10.1109/TRO.2014.2304775) | Absolute vs relative geometry; coupling only when needed. No need to implement dual quaternion Jacobians unless the experiment requires them. |
 | 14 | M37 [Provable Repair](https://arxiv.org/abs/2104.04413), M42 [Neural Policy Repair with Preservation](https://doi.org/10.1145/3716550.3722012), M33 [Trajectory-Calibrated Merging](https://arxiv.org/abs/2611.25575) | Safety/preservation and competing policy repair/merging, when claiming novelty. |
 
+## Source check (2026-12-09; full text where marked, otherwise abstract)
+Labels: **V** = full text/HTML read, **A** = abstract or listing only. Nothing here is our result.
+
+| Source | Check | What it establishes for this project |
+|---|---|---|
+| AgentMimic, arXiv 2612.12289 | V | Four LLM roles (network, study, edit, sim-to-real) sharing a claim log with numeric predictions; edits as short programs θ_k = ℰ_k(θ_{k−1}); accept only if no metric worsens; 7.1% of weights changed **plus inserted layers**; proprietary LLMs, one run per setting, no confidence intervals. We borrow the role split, claim log and edit records; we do not insert layers. |
+| Sparks of WSP (blog, Takehi et al.) | V | LLM-written weight edits on non-robot nets; capability statement, not a method; preservation asserted, not measured. |
+| Repairing Robot Policies with WSP (blog, Stranghöner et al.) | V (part summarized) | Single-arm BC policy; idle-unit edits; fixed-target edits do not generalize (0% at an unseen position). |
+| WSP for targeted repair of robot foundation models, arXiv 2611.31715 | A | π0.5 action-expert near-silent neuron repurposing (~0.0002% params); single-arm. Closest VLA precedent. |
+| Forward-only WSP, arXiv 2611.34612 | V (part summarized) | Closed-form forward-only operators with retention covariance; single-layer frozen-upstream edits hit a representational floor. No robots. |
+| Distilling instructions into weights, arXiv 2611.11894 | V (part summarized) | Ridge key-value edit ΔW = Kᵀ(KKᵀ+λI)⁻¹V on π0.5 VLM MLPs (27/128 → 106/128); action-expert/head edits helped less. Single-arm. |
+| Edits Without Abilities, arXiv 2611.39858 | V (part summarized) | Edits change output form, not missing skills; teacher-forced checks overstate quality. |
+| Extinguishing the Sparks, arXiv 2612.07194 | A | Counter-evidence: LLM editors often fail to read function from weights alone. |
+| Can LLMs debug robots by editing weights?, arXiv 2611.09376 | V (part summarized) | π0.5 token-embedding row edits (0.004%), 86.3% → 92.0% LIBERO, random control n.s. Single-arm. |
+| Learn the Task, Not the Schedule, arXiv 2610.26507 | V (part summarized) | Measured spurious cross-arm delay inheritance (π0.5: 2.56 s of a 4 s opposite-arm pause transferred); fixed by data retiming **and retraining**, not editing. |
+| Decoupled Interaction Framework, arXiv 2503.09186 (ICCV 2025) | A | Trained architectural decoupling of arms; a structural comparator, not an edit. |
+| ROME 2202.05262; MEMIT 2210.07229; AlphaEdit 2410.02355 | V (part summarized) | Closed-form rank-one / multi-layer key-value edits; AlphaEdit's null-space projector gives exact preservation of protected keys. Our operator is in this family; target values in ROME/MEMIT are found by gradient descent, ours are not. |
+| Activation patching best practices 2309.16042; VLA steering 2509.00328 | A | Localization depends on metric and corruption choice; VLA steering is inference-time, not persistent. |
+| DuoBench 2606.11901 | V (part summarized) | FR3 Duo, MuJoCo/RCS, 11 tasks in 4 coordination categories with stage signals; ACT/π0.5/X-VLA trained on 50 demos/task; 30-step chunks at 30 Hz. |
+
+Gap (verified within this set): no source edits learned cross-arm coordination in a pretrained bimanual policy. The operators are established; the candidate contribution is the coordination contrast, selective protection and response-based allocation, which must still beat simpler baselines.
+
 ## Minimum concepts to learn by implementation
 1. Task-level coordination: independent progress, necessary temporal/event constraints, relative pose and support. Distinguish a shared goal from causal arm dependence.
 2. Joint policy vs two actors; ACT action chunks and flow-based action expert dynamics; action normalization and joint-channel mapping.

@@ -1,0 +1,7 @@
+# Frozen scene-seed splits (2026-12-09), fixed before any edit discovery. Ranges are [start, stop).
+# Final-test seeds are never used for discovery, calibration, thresholds or agent inputs.
+screening:   [0, 50]       # baseline competence screening
+discovery:   [100, 150]    # coordination probes, hypothesis formation, localization
+calibration: [200, 250]    # contrast/protection activations used to compute edits
+validation:  [300, 350]    # development acceptance of candidate edits
+final_test:  [1000, 1100]  # sealed; evaluated once per locked edit

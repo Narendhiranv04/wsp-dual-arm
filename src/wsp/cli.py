@@ -84,12 +84,26 @@ def main(argv=None):
     rt.add_argument("--out", required=True)
     rt.add_argument("--delays-s", type=float, nargs="+", default=[0.25, 0.5, 1.0, 2.0])
     rt.add_argument("--video-seed", type=int, default=None)
+    du = sub.add_parser("duo", help="DuoBench pretrained-policy baseline and one-arm hold probes")
+    du.add_argument("mode", choices=["baseline", "approach", "stage"])
+    du.add_argument("--task", required=True)
+    du.add_argument("--kind", default="act", choices=["act", "pi05"])
+    du.add_argument("--checkpoint", required=True, help="local pretrained checkpoint directory")
+    du.add_argument("--seeds", type=int, nargs=2, required=True, help="range [start, stop) from configs/splits.yml")
+    du.add_argument("--out", required=True)
+    du.add_argument("--horizon", type=int, default=30)
+    du.add_argument("--max-steps", type=int, default=1200)
+    du.add_argument("--delays", type=int, nargs="+", default=[30, 60], help="hold lengths in 30 Hz steps")
+    du.add_argument("--capture", default="model.action_head")
     a = p.parse_args(argv)
     if a.cmd == "toy":
         run_toy()
     elif a.cmd == "robotwin":
         from wsp import robotwin
         robotwin.main(a.task, a.config, a.seeds, a.out, a.delays_s, a.video_seed)
+    elif a.cmd == "duo":
+        from wsp import duobench
+        duobench.main(a)
 
 
 if __name__ == "__main__":

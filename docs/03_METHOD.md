@@ -60,7 +60,7 @@ subject to per-group relative-norm and global effective-support/rank budgets, pl
 - No protection vs exact/full protection vs approximate protection with residual reported.
 - Best one layer, equal norm across candidate groups, random groups, proposed response-based allocation at matched norm/support/forward budget.
 - Agent-free compiler vs local Qwen choosing among the same approved candidates; no unrestricted trial-and-error.
-- Sign reversal, random matched patch, sham reload, activation-only steering, runtime correction, budget-matched LoRA (separately labeled).
+- Sign reversal, random matched patch, sham reload, activation-only steering, runtime correction (separately labeled). No trained comparators (pretrained-only directive).
 - Transfer without refitting, role reversal where valid, phase-specific behavior and protected unrelated tasks. If all gains reduce to memorized actions or explicit event guard, call it repair/installation, not emergence.
 
 ## E. ACT vs π0.5 implementation details that matter

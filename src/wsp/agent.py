@@ -1,0 +1,153 @@
+"""Minimal reasoning-agent loop over an OpenAI-compatible chat API (local llama.cpp or GPT-OSS on Groq).
+
+The agent only proposes: it calls whitelisted tools whose arguments are validated against JSON schemas, under hard
+budgets on model calls, tool calls and tokens. Tools are deterministic Python functions supplied by the experiment;
+they execute numerics and return compact JSON. Every message, tool call and token count is logged (JSONL, outside
+Git). backend="none" runs the same session without a model (the deterministic baseline supplies its own plan).
+API keys are read from the environment or a key file outside the repository and are never logged.
+"""
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+BACKENDS = {
+    "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None},
+    "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
+             "key_env": "GROQ_API_KEY"},
+}
+
+ROLES = {
+    "analyst": "You are the network analyst. Using only tool outputs, map the policy architecture: where both arms' "
+               "information enters, where it mixes, and which existing tensors could carry a coordination edit.",
+    "investigator": "You are the coordination investigator. From measured rollouts and counterfactual contrasts, state "
+                    "testable hypotheses about cross-arm dependence. Each hypothesis must give a numeric prediction and "
+                    "the observation that would falsify it.",
+    "programmer": "You are the weight programmer. Propose explicit edits to existing tensors only, choosing among the "
+                  "provided operators and budgets. Explain the layer, representation, parameters, operator, predicted "
+                  "behavioural change, likely side effects and the preservation test.",
+}
+RULES = ("Rules: no training of any kind; never request final-test data; do not invent numbers - cite tool outputs; "
+         "the evaluator's acceptance criteria are fixed. Use only the listed tools; when done, write the final JSON "
+         "object as plain message content, never as a tool call.")
+
+
+def _key(env_name):
+    if not env_name:
+        return None
+    if os.environ.get(env_name):
+        return os.environ[env_name]
+    path = os.path.expanduser("~/.config/wsp/groq.env")
+    if os.path.exists(path):
+        for line in open(path):
+            if line.startswith(env_name + "="):
+                return line.split("=", 1)[1].strip()
+    raise RuntimeError(f"{env_name} not set")
+
+
+def _validate(args, schema):
+    req = schema.get("required", [])
+    props = schema.get("properties", {})
+    missing = [k for k in req if k not in args]
+    extra = [k for k in args if k not in props]
+    if missing or extra:
+        raise ValueError(f"missing {missing}, unexpected {extra}")
+    for k, v in args.items():
+        p = props[k]
+        if "enum" in p and v not in p["enum"]:
+            raise ValueError(f"{k}={v!r} not in {p['enum']}")
+        if p.get("type") == "number" and not isinstance(v, (int, float)):
+            raise ValueError(f"{k} must be a number")
+
+
+class Session:
+    def __init__(self, backend, role, tools, log_path, budget=None, port=8080, temperature=0.0, seed=0):
+        self.backend, self.role, self.tools, self.log_path = backend, role, tools, log_path
+        self.budget = {"calls": 20, "tool_calls": 40, "tokens": 200_000, **(budget or {})}
+        self.used = {"calls": 0, "tool_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "rejected": 0}
+        self.cfg = dict(BACKENDS.get(backend, {}))
+        if self.cfg:
+            self.cfg["url"] = self.cfg["url"].format(port=port)
+        self.temperature, self.seed = temperature, seed
+        self.messages = [{"role": "system", "content": ROLES[role] + "\n" + RULES}]
+        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+
+    def _log(self, kind, payload):
+        with open(self.log_path, "a") as f:
+            f.write(json.dumps({"t": time.time(), "backend": self.backend, "role": self.role, "kind": kind,
+                                **payload}, default=str) + "\n")
+
+    def _post(self, body):
+        headers = {"Content-Type": "application/json", "User-Agent": "wsp-agent/0.1"}  # default urllib UA is blocked
+        key = _key(self.cfg.get("key_env"))
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        for attempt in range(6):
+            req = urllib.request.Request(self.cfg["url"], json.dumps(body).encode(), headers)
+            try:
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt < 5:   # free-tier rate limit: wait as instructed, then retry
+                    time.sleep(float(e.headers.get("retry-after", 10)) + 1)
+                    continue
+                raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
+
+    def _specs(self):
+        return [{"type": "function", "function": {"name": n, "description": t["description"],
+                                                  "parameters": t["schema"]}} for n, t in self.tools.items()]
+
+    def run(self, user_msg):
+        """Run until the model returns a final message or a budget is exhausted. Returns (final_text, usage)."""
+        self.messages.append({"role": "user", "content": user_msg})
+        self._log("user", {"content": user_msg})
+        if self.backend == "none":
+            return None, self.used
+        while True:
+            spent = self.used["prompt_tokens"] + self.used["completion_tokens"]
+            if self.used["calls"] >= self.budget["calls"] or spent >= self.budget["tokens"]:
+                self._log("budget_exhausted", {"used": self.used})
+                return None, self.used
+            body = {"model": self.cfg["model"], "messages": self.messages, "tools": self._specs(),
+                    "temperature": self.temperature, "seed": self.seed}
+            try:
+                resp = self._post(body)
+            except RuntimeError as ex:      # provider rejected a malformed tool call: keep the text, stop the loop
+                self.used["calls"] += 1
+                self.used["rejected"] += 1
+                text = str(ex)
+                self._log("provider_rejected", {"error": text[:2000]})
+                if "tool_use_failed" in text:
+                    try:
+                        return json.loads(text.split(": ", 1)[1])["error"].get("failed_generation"), self.used
+                    except (ValueError, KeyError, IndexError):
+                        pass
+                raise
+            self.used["calls"] += 1
+            u = resp.get("usage", {})
+            self.used["prompt_tokens"] += u.get("prompt_tokens", 0)
+            self.used["completion_tokens"] += u.get("completion_tokens", 0)
+            msg = resp["choices"][0]["message"]
+            self._log("assistant", {"message": msg, "usage": u})
+            calls = msg.get("tool_calls") or []
+            self.messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+            if not calls:
+                return msg.get("content"), self.used
+            for c in calls:
+                name, out = c["function"]["name"], None
+                try:
+                    if self.used["tool_calls"] >= self.budget["tool_calls"]:
+                        raise RuntimeError("tool-call budget exhausted")
+                    if name not in self.tools:
+                        raise ValueError(f"unknown tool {name}")
+                    args = json.loads(c["function"]["arguments"] or "{}")
+                    _validate(args, self.tools[name]["schema"])
+                    self.used["tool_calls"] += 1
+                    out = self.tools[name]["fn"](**args)
+                except Exception as ex:      # rejected proposals are logged and returned to the model, not executed
+                    self.used["rejected"] += 1
+                    out = {"error": str(ex)[:500]}
+                text = json.dumps(out, default=str)[:6000]
+                self._log("tool", {"name": name, "arguments": c["function"].get("arguments"), "result": text})
+                self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": text})
