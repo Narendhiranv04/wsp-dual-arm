@@ -14,6 +14,7 @@ import urllib.request
 
 BACKENDS = {
     "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None},
+    "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None},
     "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
              "key_env": "GROQ_API_KEY"},
 }

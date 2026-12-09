@@ -98,7 +98,7 @@ def main(argv=None):
     du.add_argument("--delays", type=int, nargs="+", default=[30, 60], help="hold lengths in 30 Hz steps")
     du.add_argument("--capture", default="model.action_head")
     ag = sub.add_parser("agent", help="agent-driven WSP case (analyst, investigator, programmer, evaluator)")
-    ag.add_argument("--backend", choices=["groq", "llamacpp"], required=True)
+    ag.add_argument("--backend", choices=["groq", "llamacpp", "qwen14"], required=True)
     ag.add_argument("--task", required=True)
     ag.add_argument("--checkpoint", required=True)
     ag.add_argument("--out", required=True)
