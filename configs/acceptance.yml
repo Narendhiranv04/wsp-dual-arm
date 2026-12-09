@@ -18,4 +18,6 @@ carry_pot_act_independent_approach:
     tool_calls_per_session: 40          # budget before the evaluator's "refine" advice could be acted on.
     candidate_edits: 8
     refine_rounds: 2                    # evaluator -> programmer feedback rounds, within the same edit budget
+    first_round_edits: 4                # protocol v4 (2026-12-10): Qwen v3 spent all 8 edits in round 1, so its
+    edits_per_refine: 2                 # evaluator's refine advice could not be acted on; thresholds unchanged.
     closed_loop_evaluations: 2

@@ -50,6 +50,7 @@ class Case:
         self.val = C.load_pairs(sorted(glob.glob(f"{p3}/cp_pairs2_val/{task}_s*_pairs.npz")))
         self._ref = {}
         self.edits, self.budget = {}, {"candidate_edits": 0, "closed_loop": 0}
+        self.round_cap = None   # run_case sets a per-round ceiling (protocol v4); None = whole budget
         os.makedirs(log_dir, exist_ok=True)
 
     # ----- analyst tools -------------------------------------------------------------------------------------
@@ -169,8 +170,8 @@ class Case:
         strength = 1.0 if strength is None else float(strength)
         protect_tol = 1e-3 if protect_tol is None else float(protect_tol)
         ridge = 0.0 if ridge is None else float(ridge)
-        if self.budget["candidate_edits"] >= CRIT[f"{self.task}_act_independent_approach"]["budgets"]["candidate_edits"]:
-            return {"error": "candidate-edit budget exhausted"}
+        if self.budget["candidate_edits"] >= self.edit_cap():
+            return {"error": "candidate-edit budget for this round exhausted"}
         meta, A = self.cal
         rows = np.array(next(m for m in meta if m["lagging_arm"] == lagging_arm)["other_rows"])
         sel = [i for i, m in enumerate(meta) if m["lagging_arm"] == lagging_arm]
@@ -258,8 +259,8 @@ class Case:
 
     def allocate_weight_edits(self, layers, lagging_arm, directions_per_layer=None, strength=None,
                               protect_weight=None, max_rel_norm=None):
-        if self.budget["candidate_edits"] >= CRIT[f"{self.task}_act_independent_approach"]["budgets"]["candidate_edits"]:
-            return {"error": "candidate-edit budget exhausted"}
+        if self.budget["candidate_edits"] >= self.edit_cap():
+            return {"error": "candidate-edit budget for this round exhausted"}
         bad = [g for g in layers if g not in AL.ALL_GROUPS]
         if bad or not layers:
             return {"error": f"layers must be a non-empty subset of {AL.ALL_GROUPS}"}
@@ -276,6 +277,10 @@ class Case:
                 "predicted_linear_on_calibration": pred,
                 "exact_replay_on_calibration_fit": self.offline(tensors, self.cal, lagging_arm),
                 "exact_replay_on_discovery_heldout": self.offline(tensors, self.disc, lagging_arm)}
+
+    def edit_cap(self):
+        total = CRIT[f"{self.task}_act_independent_approach"]["budgets"]["candidate_edits"]
+        return total if self.round_cap is None else min(total, self.round_cap)
 
     def list_candidates(self):
         return {k: {"operator": v["operator"], "lagging_arm": v["lagging_arm"],
@@ -444,11 +449,16 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
         role = step.split("#")[0]
         if "#" in step and "refine" not in notes.get(prev_eval, "").lower():
             break
+        if role == "programmer":   # v4: first round may use first_round_edits; each refinement round edits_per_refine
+            first = int(bud.get("first_round_edits", bud["candidate_edits"]))
+            case.round_cap = first if "#" not in step else case.budget["candidate_edits"] + int(bud.get("edits_per_refine", 2))
         s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": bud["agent_calls_per_role"]},
                           port=port)
         context = BRIEF + "\nFindings so far from other roles: " + json.dumps(notes)[-8000:]
         extra = (" This is a refinement round: act on the evaluator's latest feedback with the remaining budget "
-                 f"({bud['candidate_edits'] - case.budget['candidate_edits']} candidate edits left).") if "#" in step else ""
+                 f"({case.edit_cap() - case.budget['candidate_edits']} candidate edits allowed this round).") if "#" in step else (
+            f" You may register at most {case.edit_cap()} candidate edits in this first round; later refinement "
+            "rounds get more." if role == "programmer" else "")
         text, used = s.run(context + "\n\nTask for you: " + prompts[role] + extra)
         notes[step], usage[step] = (text or "")[:3000], dict(used)
         if role == "evaluator":
