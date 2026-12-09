@@ -93,6 +93,10 @@ Exact replay (ACT): the decoder input is all zeros, so actions are a determinist
 
 Measured offline trade-offs on validation (frozen criteria: approach ≤ 0.75, carry ≥ 0.80, drift ≤ 0.05): action-head operators either keep drift ≤ 0.05 with approach ≥ 0.83 or reach approach 0.33-0.61 with drift 0.14-0.28 (no configuration passes); FFN allocation (cap 0.05-0.1 per tensor, λ = 10) reaches approach 0.83-0.85 with drift ≤ 0.008 and carry ≥ 0.998; value-projection allocation 0.97-0.98. The allocation is preservation-dominated at λ = 10; the remaining trade-off (λ, directions, budgets, layer sets) is left to the agents.
 
+Composition (no-agent ablation, 2026-12-10; selection on discovery only, validation once): a weak action-head protected contrast (strength 0.15-0.3) summed with the 6-group FFN allocation (cap 0.05-0.1). 7/16 configurations pass on discovery; the selected one (head 0.25, protect_tol 0.05; FFN cap 0.1) passes on validation (approach 0.696, carry 0.978, drift 0.041). Head-only sweeps (105 configurations) never pass: strength ≥ 0.4 is needed for approach ≤ 0.75, at drift ≥ 0.07. The head removes approach contrast; the FFN groups add approach reduction at near-zero drift; neither alone suffices.
+
+Closed loop of that edit (independently reloaded copy; validation seeds 300-315; 2 s hold from t = 0): left-held other-arm delay inheritance 1.04 → 0.65 (paired n = 13: mean −0.35, 95% bootstrap CI [−0.82, +0.02]); nominal success 8 → 9/16; passes the frozen criteria (≥ 25% reduction, ≤ 10-point nominal drop). Adverse effects, reported: the untargeted direction (right held) rises 0.17 → 0.40 (CI of the paired difference includes 0); held-condition successes 6 → 5 and 7 → 5; the largest head change is the right-gripper row and its continuous command drifts negative (binary gripper in simulation). n = 16 is underpowered; the sealed test split is not yet used.
+
 Ablations kept for the paper: a no-agent pipeline with predefined localization and operator, a single-operator agent versus the multi-operator agent, and coordination-aware allocation versus single-layer and uniform allocation.
 
 ## F. Reversible evidence artifact

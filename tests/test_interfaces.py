@@ -98,3 +98,19 @@ def test_every_agentic_role_has_a_prompt():
     tree = ast.parse((pathlib.Path(__file__).parents[1] / "src" / "wsp" / "agentic.py").read_text())
     roles = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "ROLE_TOOLS")
     assert set(roles) <= set(agent.ROLES)
+
+
+def test_report_paired_and_figures(tmp_path):
+    import numpy as np
+    from wsp import plots, report
+    rec = lambda gl, gr, hl, hr: {"sham": {"grasp_left": 100, "grasp_right": 100},
+                                  "tests": {"hold_left_0_60": {"grasp_left": 160, "grasp_right": gr},
+                                            "hold_right_0_60": {"grasp_left": gl, "grasp_right": 160}}}
+    orig = {s: rec(130, 160, 0, 0) for s in range(4)}
+    edit = {s: rec(130, 130, 0, 0) for s in range(4)}
+    pa = report.paired(orig, edit)
+    assert pa["hold_left"]["n_pairs"] == 4 and abs(pa["hold_left"]["mean_diff"] + 0.5) < 1e-12
+    assert abs(pa["hold_right"]["mean_diff"]) < 1e-12
+    plots.weights({"model.a.weight": (np.ones((4, 6)), 0.01 * np.eye(4, 6))}, str(tmp_path / "w"), "t")
+    plots.arch_map(str(tmp_path / "a"), "t", {"encoder L0": 0.1}, {"decoder\ncross-attn": 1.0})
+    assert (tmp_path / "w.png").exists() and (tmp_path / "a.png").exists()

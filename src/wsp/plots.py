@@ -78,3 +78,63 @@ def bars(groups, path, title, ylabel):
     fig.tight_layout()
     _save(fig, path)
     plt.close(fig)
+
+
+def weights(deltas, path, title):
+    """deltas: {tensor name: (W0, dW)} as float arrays. Panels: relative Frobenius norm per tensor, singular-value
+    spectrum of each dW (normalized), and the dW heatmap of the smallest edited tensor (usually the action head)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    names = list(deltas)
+    short = [n.replace("model.", "").replace(".weight", "").replace("layers.", "L") for n in names]
+    rel = [np.linalg.norm(d) / max(np.linalg.norm(w), 1e-12) for w, d in deltas.values()]
+    fig, ax = plt.subplots(1, 3, figsize=(15, 4.2), gridspec_kw={"width_ratios": [1.1, 1, 1.2]})
+    ax[0].barh(range(len(names)), rel, color="#55A868")
+    ax[0].set_yticks(range(len(names)), short, fontsize=7)
+    ax[0].invert_yaxis()
+    ax[0].set_xlabel("||ΔW||_F / ||W||_F")
+    for s, (w, d) in zip(short, deltas.values()):
+        sv = np.linalg.svd(d, compute_uv=False)
+        ax[1].semilogy(np.arange(1, min(len(sv), 64) + 1), sv[:64] / max(sv[0], 1e-30), lw=1, label=s)
+    ax[1].set_xlabel("singular value index")
+    ax[1].set_ylabel("σ_i / σ_1 of ΔW")
+    ax[1].legend(fontsize=6)
+    k = min(names, key=lambda n: deltas[n][1].size)
+    d = deltas[k][1]
+    m = np.abs(d).max() or 1.0
+    im = ax[2].imshow(d, aspect="auto", cmap="RdBu_r", vmin=-m, vmax=m, interpolation="nearest")
+    ax[2].set_title(f"ΔW of {k.replace('model.', '')} (rows = action dims)", fontsize=8)
+    ax[2].set_xlabel("input feature")
+    ax[2].set_ylabel("output row")
+    fig.colorbar(im, ax=ax[2], fraction=0.04)
+    fig.suptitle(title, fontsize=10)
+    _save(fig, path)
+    plt.close(fig)
+
+
+def arch_map(path, title, edited, mediation):
+    """ACT information-flow map. edited: {block: rel norm}; mediation: {block: fraction of the approach contrast
+    carried, from activation patching}. Blocks are drawn left to right; edited blocks are filled green."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    seq = ["cameras\n(head, L/R wrist)", "ResNet-18\n+ img proj", "encoder L0", "encoder L1", "encoder L2",
+           "encoder L3", "decoder\ncross-attn", "decoder FFN", "action head\n(512→16)"]
+    xy = {b: (i, 0) for i, b in enumerate(seq)}
+    xy["joint state\n(16-D) proj"] = (1, -1.2)
+    fig, ax = plt.subplots(figsize=(15, 3.4))
+    for b, (x, y) in xy.items():
+        e = edited.get(b)
+        ax.add_patch(plt.Rectangle((x - 0.45, y - 0.4), 0.9, 0.8, fc="#55A868" if e else "#EEEEEE", ec="0.3"))
+        txt = b + (f"\nedit {e:.3f}" if e else "") + (f"\nmediates {mediation[b]:.2f}" if b in mediation else "")
+        ax.text(x, y, txt, ha="center", va="center", fontsize=7)
+    for a, b in zip(seq, seq[1:]):
+        ax.annotate("", xy=(xy[b][0] - 0.45, 0), xytext=(xy[a][0] + 0.45, 0), arrowprops={"arrowstyle": "->"})
+    ax.annotate("", xy=(2 - 0.45, -0.1), xytext=(1 + 0.45, -1.2), arrowprops={"arrowstyle": "->"})
+    ax.set_xlim(-0.6, 8.6)
+    ax.set_ylim(-1.8, 0.7)
+    ax.axis("off")
+    ax.set_title(title, fontsize=10)
+    _save(fig, path)
+    plt.close(fig)

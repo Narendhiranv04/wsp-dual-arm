@@ -103,6 +103,12 @@ def main(argv=None):
     ag.add_argument("--checkpoint", required=True)
     ag.add_argument("--out", required=True)
     ag.add_argument("--port", type=int, default=8080)
+    rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
+    rp.add_argument("what", choices=["compose-sweep", "closed", "assemble"])
+    rp.add_argument("--checkpoint", required=True)
+    rp.add_argument("--out", required=True)
+    rp.add_argument("--edited", help="edited checkpoint directory (assemble)")
+    rp.add_argument("--val", help="closed-loop per-seed jsonl of the edited checkpoint (assemble)")
     a = p.parse_args(argv)
     if a.cmd == "toy":
         run_toy()
@@ -113,6 +119,14 @@ def main(argv=None):
         from wsp import agentic
         notes, usage, _ = agentic.run_case(a.backend, a.task, a.checkpoint, a.out, a.port)
         print(json.dumps({"usage": usage, "evaluator": notes.get("evaluator")}, indent=1, default=str))
+    elif a.cmd == "report":
+        from wsp import report
+        if a.what == "compose-sweep":
+            report.compose_sweep(a.checkpoint, a.out)
+        elif a.what == "closed":
+            report.closed(a.checkpoint, a.out)
+        else:
+            report.assemble(a.checkpoint, a.edited, a.val, a.out)
     elif a.cmd == "duo":
         from wsp import duobench
         duobench.main(a)
