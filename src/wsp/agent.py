@@ -14,7 +14,10 @@ import urllib.request
 
 BACKENDS = {
     "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None},
-    "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None},
+    "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None,
+               # greedy decoding loops in Qwen3 thinking mode (measured: 15k-token runaway); Qwen's recommended
+               # thinking-mode sampling with a fixed seed (reproducible with one llama.cpp slot), bounded output
+               "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "max_tokens": 8192}},
     "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
              "key_env": "GROQ_API_KEY"},
 }
@@ -94,7 +97,7 @@ class Session:
         while True:
             req = urllib.request.Request(self.cfg["url"], json.dumps(body).encode(), headers)
             try:
-                with urllib.request.urlopen(req, timeout=600) as r:
+                with urllib.request.urlopen(req, timeout=1200) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")
@@ -124,7 +127,7 @@ class Session:
                 self._log("budget_exhausted", {"used": self.used})
                 return None, self.used
             body = {"model": self.cfg["model"], "messages": self.messages, "tools": self._specs(),
-                    "temperature": self.temperature, "seed": self.seed}
+                    "temperature": self.temperature, "seed": self.seed, **self.cfg.get("sampling", {})}
             try:
                 resp = self._post(body)
             except RuntimeError as ex:      # provider rejected a malformed tool call: keep the text, stop the loop
