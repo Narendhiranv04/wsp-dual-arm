@@ -89,19 +89,23 @@ class Session:
         key = _key(self.cfg.get("key_env"))
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        for attempt in range(6):
+        attempt, waited = 0, 0.0
+        while True:
             req = urllib.request.Request(self.cfg["url"], json.dumps(body).encode(), headers)
             try:
                 with urllib.request.urlopen(req, timeout=600) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < 5:   # free-tier rate limit: log, wait (capped), then retry
-                    wait = min(float(e.headers.get("retry-after", 10)) + 1, 90.0)
-                    self._log("rate_limited", {"attempt": attempt, "wait_s": wait,
-                                               "body": e.read().decode(errors="replace")[:500]})
+                msg = e.read().decode(errors="replace")
+                daily = "per day" in msg   # free-tier daily token cap (rolling window): wait it out, no paid tier
+                if e.code == 429 and (attempt < 5 or (daily and waited < 26 * 3600)):
+                    wait = float(e.headers.get("retry-after", 10)) + 1
+                    wait = min(wait, 1800.0) if daily else min(wait, 90.0)
+                    self._log("rate_limited", {"attempt": attempt, "daily": daily, "wait_s": wait, "body": msg[:500]})
                     time.sleep(wait)
+                    attempt, waited = attempt + (not daily), waited + wait
                     continue
-                raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:8000]}") from None
+                raise RuntimeError(f"HTTP {e.code}: {msg[:8000]}") from None
 
     def _specs(self):
         return [{"type": "function", "function": {"name": n, "description": t["description"],
