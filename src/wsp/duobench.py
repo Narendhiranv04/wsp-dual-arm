@@ -194,6 +194,26 @@ def event_timeline(rec, giver="right", receiver="left"):
     return {"giver_grasp": g_grasp, "receiver_grasp": r_grasp, "giver_release": rel, "premature_release": premature}
 
 
+def _freeze_shift(ex, out, idx, t0, n):
+    src = np.vstack([ex[:, idx], np.repeat(ex[-1:, idx], n, 0)])
+    out[t0:t0 + n, idx] = ex[max(t0 - 1, 0), idx]
+    out[t0 + n:, idx] = src[t0:len(out) - n]
+
+
+def shifted_commands(exec_cmds, lay, arm, t0, n, other_wait=None):
+    """Open-loop physical-necessity control on recorded commands. The held arm is frozen for n steps at t0 and then
+    replayed n steps late. The other arm is unchanged, or, with other_wait=t_w, frozen for the same n steps at t_w
+    (e.g. after its own grasp) so that later joint phases (a shared lift) stay synchronized while its earlier phase
+    (its grasp) happens on the original schedule. Tail is padded with the last command."""
+    ex = np.asarray(exec_cmds, np.float64)
+    out = np.vstack([ex, np.repeat(ex[-1:], n, 0)])
+    idx = {a: list(range(lay[a][0].start, lay[a][0].stop)) + [lay[a][1]] for a in ARMS}
+    _freeze_shift(ex, out, idx[arm], t0, n)
+    if other_wait is not None:
+        _freeze_shift(ex, out, idx["right" if arm == "left" else "left"], other_wait, n)
+    return out
+
+
 def grasp_step(rec, arm):
     return next((t for t, g in enumerate(rec["gt"]) if g[f"grasp_{arm}"]), None)
 
@@ -216,12 +236,33 @@ def _save(path, runs, cap):
 
 
 def main(args):
-    """`wsp duo {baseline|approach|stage}`: one JSON line per seed (+ npz of chunks/activations for probes)."""
+    """`wsp duo {baseline|sham|approach|stage|necessity}`: one JSON line per seed (+ npz of chunks/activations for probes)."""
     import json
     from . import policy as P
-    pol, pre, post = P.load(args.checkpoint, args.kind)
     env, cap = make_env(args.task), (args.capture,)
     os.makedirs(args.out, exist_ok=True)
+    if args.mode == "necessity":         # open-loop replays of recorded sham commands; no policy involved
+        lay, _ = layout(env.reset(seed=0)[0])
+        for s in range(args.seeds[0], args.seeds[1]):
+            f = os.path.join(args.out, f"{args.task}_s{s}.npz")
+            if not os.path.exists(f):
+                continue
+            ex = np.load(f)["sham_exec"]
+            res = {"seed": s, "replay": summary(rollout(None, None, None, args.task, s, replay=ex, env=env)), "tests": {}}
+            base = res["replay"]
+            for arm in ARMS:
+                other = "right" if arm == "left" else "left"
+                tw = base[f"grasp_{other}"]          # other arm waits only after its own (on-time) grasp
+                for d in args.delays:
+                    r = rollout(None, None, None, args.task, s, replay=shifted_commands(ex, lay, arm, args.t0, d), env=env)
+                    res["tests"][f"shift_{arm}_{d}"] = summary(r)
+                    if tw is not None:
+                        r = rollout(None, None, None, args.task, s, env=env,
+                                    replay=shifted_commands(ex, lay, arm, args.t0, d, other_wait=tw + 10))
+                        res["tests"][f"shift_{arm}_{d}_other_waits_after_grasp"] = summary(r)
+            print(json.dumps(res, default=str), flush=True)
+        return
+    pol, pre, post = P.load(args.checkpoint, args.kind)
     for s in range(args.seeds[0], args.seeds[1]):
         if args.mode == "baseline":
             r = rollout(pol, pre, post, args.task, s, horizon=args.horizon, max_steps=args.max_steps, env=env)
@@ -229,7 +270,9 @@ def main(args):
             continue
         sham = rollout(pol, pre, post, args.task, s, capture=cap, env=env, max_steps=args.max_steps)
         res, runs = {"seed": s, "sham": summary(sham), "tests": {}}, {"sham": sham}
-        if args.mode == "approach":      # hold each arm from step 0 (independent approach phase)
+        if args.mode == "sham":          # record only the unperturbed episode (calibration/validation inputs)
+            plan = []
+        elif args.mode == "approach":    # hold each arm from step 0 (independent approach phase)
             plan = [(arm, 0, d) for arm in ARMS for d in args.delays]
         else:                            # stage-triggered: receiver hold at handover stage; giver hold after release
             ev = event_timeline(sham)
@@ -242,3 +285,48 @@ def main(args):
             res["tests"][key], runs[key] = {**summary(held), "pairs": pairs}, held
         print(json.dumps(res, default=str), flush=True)
         _save(os.path.join(args.out, f"{args.task}_s{s}.npz"), runs, cap)
+
+
+def _arm_state_index(sim, arm):
+    """Indices of one arm's (robot + gripper) joint positions and velocities in Sim.get_state(), from its schema."""
+    sch = sim.get_state_schema()
+    qp, qv, nq = [], [], sum(int(x) for x in sch["qpos_sizes"])
+    op = ov = 0
+    for name, sp, sv in zip(sch["joint_names"], sch["qpos_sizes"], sch["qvel_sizes"]):
+        if name.startswith((f"robot{arm}_", f"gripper{arm}_")):
+            qp += list(range(op, op + int(sp)))
+            qv += list(range(nq + ov, nq + ov + int(sv)))
+        op, ov = op + int(sp), ov + int(sv)
+    return qp, qv
+
+
+def states_along(env, seed, exec_cmds, steps):
+    """Replay recorded commands and snapshot Sim.get_state() (and the previous command) at the requested steps."""
+    obs, info = env.reset(seed=seed)
+    lay, _ = layout(obs)
+    sim, want, out = env.unwrapped.sim, sorted(set(steps)), {}
+    for t in range(max(want) + 1):
+        if t in want:
+            out[t] = (sim.get_state().copy(), np.asarray(exec_cmds[max(t - 1, 0)], np.float64))
+        e = exec_cmds[t]
+        env.step({a: {"joints": e[lay[a][0]], "gripper": np.array([e[lay[a][1]]], np.float32)} for a in ARMS})
+    return out, lay, info.get("instruction", "")
+
+
+def counterfactual_obs(env, state, prev_cmd, lay, arm=None, donor=None):
+    """Render an observation from a stored simulator state, optionally with `arm`'s joint configuration replaced by
+    the donor state's (velocities zeroed). Both arms are commanded to hold their current joints for one 30 Hz step
+    so the cameras capture the scene; the identical procedure without replacement gives the matched base."""
+    sim = env.unwrapped.sim
+    st = np.array(state, copy=True)
+    cmd = np.array(prev_cmd, copy=True)
+    if arm is not None:
+        qp, qv = _arm_state_index(sim, arm)
+        st[qp], st[qv] = donor[0][qp], 0.0
+        js, gi = lay[arm]
+        cmd[gi] = donor[1][gi]
+    sim.set_state(st)
+    cur = {a: np.asarray(sim.get_state()[_arm_state_index(sim, a)[0][: lay[a][0].stop - lay[a][0].start]]) for a in ARMS}
+    act = {a: {"joints": cur[a], "gripper": np.array([cmd[lay[a][1]]], np.float32)} for a in ARMS}
+    obs, _, _, _, info = env.step(act)
+    return obs, info

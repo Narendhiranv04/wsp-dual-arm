@@ -74,5 +74,22 @@ ACT: inspect real native model and decoder output. If the action head is affine 
 - The compiler, statuses and tolerances are identical across embodiments; only the policy adapter (tensor names, layout, normalization) differs.
 - First real compiler runs use FP64 solves. Report tolerances, singular values, effective rank, residuals and the error introduced by casting the patch to the policy's native precision. Never change the policy's inference precision to improve preservation numbers.
 
+## E2. Adaptive agentic WSP (owner amendment, 2026-12-09)
+Reasoning agents (local Qwen3.8-27B; GPT-OSS-120B via a free API) play four logical roles over a fixed, whitelisted tool set (`src/wsp/agentic.py`): **analyst** (architecture map, candidate tensors), **investigator** (chooses the coordination target, states falsifiable hypotheses with numeric predictions, tests them with probes, exact counterfactuals and attribution), **programmer** (chooses, parameterizes and composes operators; tools compute the exact update), **evaluator** (calls the deterministic evaluator; criteria in `configs/acceptance.yml` are frozen and cannot be changed). Agents see discovery data and edit diagnostics only; edits are fitted on calibration pairs; acceptance uses validation; final-test seeds are sealed. No reasoning model runs with the edited policy.
+
+Operator library (`src/wsp/operators.py`, forward-only adaptations; targets are physical contrasts or concepts, never gradient-optimized values):
+
+| Operator | Source formulation | Our adaptation |
+|---|---|---|
+| protected contrast | this project (section C) | zero/partial other-arm response to a partner counterfactual; exact null-space protection of normal states and necessary-phase contrasts |
+| AlphaEdit-style | Fang et al. 2410.02355: ΔP = R K₁ᵀ P (K₁K₁ᵀP + I)⁻¹, P = null-space projector of K₀K₀ᵀ | K₁ = counterfactual contrast keys, R = −W K₁ on the responding arm's rows; final update right-multiplied by P so ΔW K₀ = 0 |
+| MEMIT/EMMET-style | Meng et al. 2210.07229: Δ = R Kᵀ (C₀ + K Kᵀ)⁻¹ | C₀ = λ × second moment of normal and necessary-phase keys (soft preservation); single layer |
+| ROME-style rank-one | Meng et al. 2202.05262: Δ = (v* − Wk*)(C⁻¹k*)ᵀ / (k*ᵀC⁻¹k*) | k* = mean contrast key, v* = desired other-arm output (no gradient search for v*) |
+| LEACE-style erasure | Belrose et al. 2306.03819: r(x) = x − W⁺P_{WΣxz}W(x − μ), W = Σ^(−1/2) | concept z = "partner lagging" from counterfactual pairs; eraser folded into the responding arm's rows (weights + bias) |
+
+Measured at the ACT action head on discovery pairs (in-sample dry run, not evidence): the unnecessary approach contrast concentrates in ~20 dimensions but is closely aligned with the necessary carry-phase contrast (principal cosines 0.99, 0.97, 0.94), so operators differ sharply in selectivity. This makes operator choice a genuine decision for the agent rather than a formality.
+
+Ablations kept for the paper: a no-agent pipeline with predefined localization and operator, a single-operator agent versus the multi-operator agent, and coordination-aware allocation versus single-layer and uniform allocation.
+
 ## F. Reversible evidence artifact
 Store per edit: base checkpoint and upstream revision/hash; exact named tensor, shape, dtype, layout, mask/indices or factorized patch, rank, effective support, absolute/relative norm, α coefficients and solver version; calibration/validation manifest hashes; desired contrast definition, protected contexts, patch prediction vs measured error; rollout results and adverse effects; agent prompt/tool proposal/decision (if used). Use safe tensor files or equivalent native non-executable checkpoint format, no untrusted pickle. Keep unmodified base and independently reload edited copy; verify tensor diffs and untouched tensors, then execute with hooks/agent disabled. Hash artifacts. Store externally and commit only sanitized small summaries. Never call planned outcomes measured.

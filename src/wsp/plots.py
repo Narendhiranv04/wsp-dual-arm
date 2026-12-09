@@ -53,7 +53,8 @@ def timeline(runs, path, title, hold=None, hz=30.0, labels=None):
 
 
 def bars(groups, path, title, ylabel):
-    """groups: {condition: list of per-episode values}; bar = mean, error bar = 95% bootstrap CI, dots = episodes."""
+    """groups: {condition: list of per-episode values}; bar = mean, error bar = 95% bootstrap CI of the mean,
+    white tick = median, dots = individual episodes."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -68,8 +69,10 @@ def bars(groups, path, title, ylabel):
         ax.bar(i, v.mean(), color=COLORS.get(k.split()[0], "0.6"), alpha=0.8)
         ax.errorbar(i, v.mean(), [[v.mean() - lo], [hi - v.mean()]], color="k", capsize=3)
         ax.scatter(i + rng.uniform(-0.15, 0.15, v.size), v, s=8, color="k", zorder=3)
-        ax.text(i, 0, f"n={v.size}", ha="center", va="bottom", fontsize=7)
+        ax.scatter(i, np.median(v), marker="_", s=300, color="w", zorder=4)
+        ax.text(i, -0.02, f"n={v.size}", ha="center", va="top", fontsize=7, transform=ax.get_xaxis_transform())
     ax.set_xticks(range(len(groups)), list(groups), rotation=20, fontsize=8)
+    ax.tick_params(axis="x", pad=12)
     ax.set_ylabel(ylabel)
     ax.set_title(title, fontsize=9)
     fig.tight_layout()

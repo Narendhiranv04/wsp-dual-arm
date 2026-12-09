@@ -1,0 +1,20 @@
+# Fixed acceptance criteria for agent-proposed edits (frozen 2026-12-09, before any agent proposal).
+# The evaluator applies these unchanged; agents may read but never modify them. Splits: configs/splits.yml.
+carry_pot_act_independent_approach:
+  family: independent approach before a shared lift (E1, dependency suppression)
+  physical_spec: >
+    Each arm's approach and grasp of its own handle is physically independent (open-loop replays: an on-time
+    grasp with the partner late succeeds 19/20); the lift is physically coupled (one-arm lift fails 23/24).
+  offline:                              # computed on validation counterfactual pairs (exact, rendered)
+    approach_contrast_ratio_max: 0.75   # other-arm response to partner lag must drop by >= 25%
+    carry_contrast_ratio_min: 0.80      # necessary carry-phase response must be retained >= 80%
+    normal_drift_rms_max: 0.05          # RMS change of normal outputs, normalized action units
+  closed_loop:                          # validation seeds, paired with the unedited policy
+    hold_steps: 60                      # 2 s one-arm hold from t = 0
+    inheritance_reduction_min: 0.25     # mean other-arm grasp-delay inheritance must drop by >= 25% (relative)
+    nominal_success_drop_max: 0.10      # paired nominal success may not fall by more than 10 points
+  budgets:
+    agent_calls_per_role: 12
+    tool_calls_per_session: 40
+    candidate_edits: 5
+    closed_loop_evaluations: 2

@@ -27,6 +27,9 @@ ROLES = {
     "programmer": "You are the weight programmer. Propose explicit edits to existing tensors only, choosing among the "
                   "provided operators and budgets. Explain the layer, representation, parameters, operator, predicted "
                   "behavioural change, likely side effects and the preservation test.",
+    "evaluator": "You are the evaluator. Run the deterministic evaluator on the selected candidate. The acceptance "
+                 "criteria are fixed and decide the outcome; you report the decision, the measured numbers and "
+                 "what they mean physically. Never reinterpret a failed criterion as a pass.",
 }
 RULES = ("Rules: no training of any kind; never request final-test data; do not invent numbers - cite tool outputs; "
          "the evaluator's acceptance criteria are fixed. Use only the listed tools; when done, write the final JSON "
@@ -57,7 +60,10 @@ def _validate(args, schema):
         p = props[k]
         if "enum" in p and v not in p["enum"]:
             raise ValueError(f"{k}={v!r} not in {p['enum']}")
-        if p.get("type") == "number" and not isinstance(v, (int, float)):
+        if v is None and k not in req:
+            continue
+        types = p.get("type") if isinstance(p.get("type"), list) else [p.get("type")]
+        if "number" in types and not isinstance(v, (int, float)):
             raise ValueError(f"{k} must be a number")
 
 
@@ -92,7 +98,7 @@ class Session:
                 if e.code == 429 and attempt < 5:   # free-tier rate limit: wait as instructed, then retry
                     time.sleep(float(e.headers.get("retry-after", 10)) + 1)
                     continue
-                raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
+                raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:8000]}") from None
 
     def _specs(self):
         return [{"type": "function", "function": {"name": n, "description": t["description"],
@@ -118,12 +124,21 @@ class Session:
                 self.used["rejected"] += 1
                 text = str(ex)
                 self._log("provider_rejected", {"error": text[:2000]})
-                if "tool_use_failed" in text:
-                    try:
-                        return json.loads(text.split(": ", 1)[1])["error"].get("failed_generation"), self.used
-                    except (ValueError, KeyError, IndexError):
-                        pass
-                raise
+                if "tool_use_failed" not in text:
+                    raise
+                try:
+                    gen = json.loads(text.split(": ", 1)[1])["error"].get("failed_generation") or ""
+                except (ValueError, KeyError, IndexError):
+                    gen = ""
+                try:
+                    called = json.loads(gen).get("name")
+                except (ValueError, AttributeError):
+                    called = None
+                if called is not None and called not in self.tools:   # a final answer sent as a fake tool call
+                    return gen, self.used
+                self.messages.append({"role": "user", "content": "Your last tool call was rejected by the API: "
+                                      + text[:1500] + " Fix the arguments (omit optional ones) and continue."})
+                continue
             self.used["calls"] += 1
             u = resp.get("usage", {})
             self.used["prompt_tokens"] += u.get("prompt_tokens", 0)

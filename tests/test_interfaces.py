@@ -55,3 +55,46 @@ def test_agent_none_backend_logs_without_calls(tmp_path):
     assert text is None and used["calls"] == 0
     rows = [json.loads(line) for line in open(log)]
     assert rows[0]["kind"] == "user" and "key" not in json.dumps(rows).lower()
+
+
+def test_shifted_commands_only_moves_the_held_arm():
+    lay, dim = D.layout(_obs())
+    ex = np.arange(5 * dim, dtype=float).reshape(5, dim)
+    out = D.shifted_commands(ex, lay, "left", 2, 2)
+    li = list(range(lay["left"][0].start, lay["left"][0].stop)) + [lay["left"][1]]
+    ri = [i for i in range(dim) if i not in li]
+    assert out.shape == (7, dim)
+    assert np.array_equal(out[:5, ri], ex[:, ri])                      # other arm untouched
+    assert np.array_equal(out[2, li], ex[1, li]) and np.array_equal(out[3, li], ex[1, li])  # frozen
+    assert np.array_equal(out[4, li], ex[2, li]) and np.array_equal(out[6, li], ex[4, li])  # shifted by 2
+
+
+def test_shifted_commands_other_wait_keeps_later_phases_synchronized():
+    lay, dim = D.layout(_obs())
+    ex = np.arange(8 * dim, dtype=float).reshape(8, dim)
+    out = D.shifted_commands(ex, lay, "left", 1, 2, other_wait=4)
+    ri = list(range(lay["right"][0].start, lay["right"][0].stop)) + [lay["right"][1]]
+    assert np.array_equal(out[:4, ri], ex[:4, ri])                      # other arm on time before its wait
+    assert np.array_equal(out[4, ri], ex[3, ri]) and np.array_equal(out[6, ri], ex[4, ri])
+
+
+def test_agent_tool_specs_are_consistent():
+    import ast, pathlib
+    src = pathlib.Path(__file__).parents[1] / "src" / "wsp" / "agentic.py"
+    tree = ast.parse(src.read_text())
+    names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    ns = {}
+    for node in tree.body:   # evaluate only the literal tables, without importing torch/policy code
+        if isinstance(node, ast.Assign) and node.targets[0].id in ("TOOL_SPECS", "ROLE_TOOLS", "REQUIRED"):
+            ns[node.targets[0].id] = ast.literal_eval(node.value)
+    for role, tools in ns["ROLE_TOOLS"].items():
+        assert set(tools) <= set(ns["TOOL_SPECS"]) and set(tools) <= names
+    for tool, req in ns["REQUIRED"].items():
+        assert set(req) <= set(ns["TOOL_SPECS"][tool][1])
+
+
+def test_every_agentic_role_has_a_prompt():
+    import ast, pathlib
+    tree = ast.parse((pathlib.Path(__file__).parents[1] / "src" / "wsp" / "agentic.py").read_text())
+    roles = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "ROLE_TOOLS")
+    assert set(roles) <= set(agent.ROLES)
