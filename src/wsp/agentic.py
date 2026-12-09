@@ -416,6 +416,7 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
     """Sequential roles sharing a written claim log; returns the final evaluator verdict and usage per role."""
     case = Case(task, checkpoint, log_dir)
     log, usage, notes = os.path.join(log_dir, f"session_{backend}_{int(time.time())}.jsonl"), {}, {}
+    prev_eval = "evaluator"
     prompts = {
         "analyst": "Map the architecture: where does each arm's information enter, where does it mix, and which "
                    "existing tensors could carry a persistent coordination edit with arm-specific locality? "
@@ -432,14 +433,26 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
                       "predicted_behaviour_change, possible_side_effects, preservation_tests}.",
         "evaluator": "List candidates, evaluate the programmer's selected candidate (or, if none was selected, "
                      "the best registered one) with the deterministic evaluator, first offline, then with one "
-                     "closed-loop evaluation only if all offline criteria pass. You cannot change criteria. Return JSON "
+                     "closed-loop evaluation only if all offline criteria pass. Decide accept (all criteria pass), "
+                     "refine (a specific, budget-feasible change could plausibly pass) or reject. You cannot change criteria. Return JSON "
                      "{edit_id, decision: accept|reject|refine, reasons}."}
-    for role in ("analyst", "investigator", "programmer", "evaluator"):
-        s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": CRIT[
-            f"{task}_act_independent_approach"]["budgets"]["agent_calls_per_role"]}, port=port)
-        context = BRIEF + "\nFindings so far from other roles: " + json.dumps(notes)[:6000]
-        text, used = s.run(context + "\n\nTask for you: " + prompts[role])
-        notes[role], usage[role] = (text or "")[:3000], dict(used)
+    bud = CRIT[f"{task}_act_independent_approach"]["budgets"]
+    order = ["analyst", "investigator", "programmer", "evaluator"]
+    for r in range(int(bud.get("refine_rounds", 0))):    # evaluator -> programmer refinement, same edit budget
+        order += [f"programmer#{r + 2}", f"evaluator#{r + 2}"]
+    for step in order:
+        role = step.split("#")[0]
+        if "#" in step and "refine" not in notes.get(prev_eval, "").lower():
+            break
+        s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": bud["agent_calls_per_role"]},
+                          port=port)
+        context = BRIEF + "\nFindings so far from other roles: " + json.dumps(notes)[-8000:]
+        extra = (" This is a refinement round: act on the evaluator's latest feedback with the remaining budget "
+                 f"({bud['candidate_edits'] - case.budget['candidate_edits']} candidate edits left).") if "#" in step else ""
+        text, used = s.run(context + "\n\nTask for you: " + prompts[role] + extra)
+        notes[step], usage[step] = (text or "")[:3000], dict(used)
+        if role == "evaluator":
+            prev_eval = step
     verdict = {k: v.get("evaluation") for k, v in case.edits.items()}
     with open(os.path.join(log_dir, f"verdict_{backend}.json"), "w") as f:
         json.dump({"notes": notes, "usage": usage, "edits": {k: {kk: vv for kk, vv in v.items() if kk not in ("dW", "db")}

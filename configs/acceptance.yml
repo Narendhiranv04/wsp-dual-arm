@@ -13,8 +13,9 @@ carry_pot_act_independent_approach:
     hold_steps: 60                      # 2 s one-arm hold from t = 0
     inheritance_reduction_min: 0.25     # mean other-arm grasp-delay inheritance must drop by >= 25% (relative)
     nominal_success_drop_max: 0.10      # paired nominal success may not fall by more than 10 points
-  budgets:
-    agent_calls_per_role: 12
-    tool_calls_per_session: 40
-    candidate_edits: 5
+  budgets:                              # protocol v3 (2026-12-10), set before the v3 runs; thresholds unchanged.
+    agent_calls_per_role: 12            # v1/v2 used candidate_edits: 5 and no refinement loop; both models spent the
+    tool_calls_per_session: 40          # budget before the evaluator's "refine" advice could be acted on.
+    candidate_edits: 8
+    refine_rounds: 2                    # evaluator -> programmer feedback rounds, within the same edit budget
     closed_loop_evaluations: 2

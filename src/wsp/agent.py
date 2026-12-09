@@ -95,8 +95,11 @@ class Session:
                 with urllib.request.urlopen(req, timeout=600) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < 5:   # free-tier rate limit: wait as instructed, then retry
-                    time.sleep(float(e.headers.get("retry-after", 10)) + 1)
+                if e.code == 429 and attempt < 5:   # free-tier rate limit: log, wait (capped), then retry
+                    wait = min(float(e.headers.get("retry-after", 10)) + 1, 90.0)
+                    self._log("rate_limited", {"attempt": attempt, "wait_s": wait,
+                                               "body": e.read().decode(errors="replace")[:500]})
+                    time.sleep(wait)
                     continue
                 raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:8000]}") from None
 
