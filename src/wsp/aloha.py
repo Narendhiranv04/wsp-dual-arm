@@ -67,7 +67,7 @@ def ground_truth(env, reward):
     return g
 
 
-def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, **_):
+def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None, **_):
     """hold = (arm, t0, n_steps); t0 is a step or "stage:k". replay = executed commands [T, 14] (no policy)."""
     from . import policy as P
     own = env is None
@@ -90,6 +90,8 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
             js, gi = LAYOUT[hold[0]]
             ex[js], ex[gi] = last[js], last[gi]
         rec["gt"].append(ground_truth(env, reward))
+        if video is not None:
+            rec.setdefault("frames", []).append(np.asarray(obs["pixels"]["top"])[::2, ::2].copy())
         obs, reward, term, trunc, _ = env.step(ex.astype(np.float32))
         stage = max(stage, int(reward))
         rec["exec"].append(ex)
@@ -99,6 +101,8 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
     rec["gt"].append(ground_truth(env, reward))
     if own:
         env.close()
+    if video is not None and rec.get("frames"):
+        _duo.write_video(rec.pop("frames"), video, fps=HZ)
     st = [g["stage"] for g in rec["gt"]]
     rec.update(exec=np.asarray(rec["exec"]), hold_start=start, success=max(st) >= 4, max_stage=max(st),
                first={k: next((t for t, s in enumerate(st) if s >= k), None) for k in range(1, 5)},

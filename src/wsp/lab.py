@@ -572,6 +572,9 @@ class Lab:
         self.budget["candidate_edits"] += 1
         eid = f"E{len(self.edits) + 1:02d}_{operator}"
         self.edits[eid] = {"tensors": tensors, "operator": operator, "where": where, "params": params}
+        os.makedirs(os.path.join(self.log_dir, "edits"), exist_ok=True)      # weight deltas kept for videos/audit
+        np.savez_compressed(os.path.join(self.log_dir, "edits", f"{eid}.npz"),
+                            **{n.replace(".", "__"): np.asarray(v, np.float32) for n, v in tensors.items()})
         out = {"edit_id": eid, "operator": operator, "where": where, "params": params, "solver_info": info,
                "changed_scalars": int(sum(np.count_nonzero(v) for v in tensors.values())),
                "fit_on_calibration": self._offline(tensors, "calibration"),
@@ -592,6 +595,9 @@ class Lab:
         eid = "C_" + "+".join(ids)
         self.edits[eid] = {"tensors": tensors, "operator": "compose", "where": "+".join(self.edits[e]["where"] for e in ids),
                            "params": {"parts": ids}}
+        os.makedirs(os.path.join(self.log_dir, "edits"), exist_ok=True)
+        np.savez_compressed(os.path.join(self.log_dir, "edits", f"{eid}.npz"),
+                            **{n.replace(".", "__"): np.asarray(v, np.float32) for n, v in tensors.items()})
         out = {"edit_id": eid, "parts": ids, "heldout_discovery": self._offline(tensors, "discovery")}
         self._ledger({"event": "composition", **out})
         return out
