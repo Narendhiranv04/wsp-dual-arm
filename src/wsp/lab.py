@@ -561,6 +561,14 @@ class Lab:
                               {"allocation": alloc, **pred})
 
     def _register(self, operator, where, tensors, params, info, W=None, dW=None):
+        if not any(np.any(v) for v in tensors.values()):     # infeasible / empty: not a candidate, no budget used
+            self._ledger({"event": "refused_empty", "operator": operator, "where": where, "params": params, "solver_info": info})
+            return {"error": "operator produced no weight change (e.g. no editable directions remain after "
+                             "protection); not registered, budget not charged", "solver_info": info}
+        for k, e in self.edits.items():                       # exact duplicate of an existing candidate
+            if set(e["tensors"]) == set(tensors) and all(np.array_equal(e["tensors"][n], tensors[n]) for n in tensors):
+                return {"error": f"identical to {k} (a parameter had no effect for this operator); not registered, "
+                                 "budget not charged", "duplicate_of": k}
         self.budget["candidate_edits"] += 1
         eid = f"E{len(self.edits) + 1:02d}_{operator}"
         self.edits[eid] = {"tensors": tensors, "operator": operator, "where": where, "params": params}
