@@ -301,7 +301,9 @@ class Case:
         res = {"edit_id": edit_id, "split": "validation", "offline": off, "offline_pass": ok,
                "offline_accept": all(all(v.values()) for v in ok.values())}
         if closed_loop:
-            if self.budget["closed_loop"] >= crit["budgets"]["closed_loop_evaluations"]:
+            if not res["offline_accept"]:          # protocol: closed loop only after every offline criterion passes
+                res["closed_loop"] = {"error": "refused: offline criteria not all met"}
+            elif self.budget["closed_loop"] >= crit["budgets"]["closed_loop_evaluations"]:
                 res["closed_loop"] = {"error": "closed-loop budget exhausted"}
             else:
                 self.budget["closed_loop"] += 1
@@ -431,8 +433,6 @@ def notebook(session_globs):
         d = res.get("predicted_on_discovery_heldout") or res.get("exact_replay_on_discovery_heldout")
         if d and json.dumps(args, sort_keys=True) not in seen:
             seen.add(json.dumps(args, sort_keys=True))
-            if "layers" in args:
-                args["layers"] = [str(x).replace("model.", "") for x in args["layers"]]
             rows.append({"tool": r["name"].split("_")[0], "args": args,
                          "discovery": {"approach": d.get("approach", {}).get("ratio"),
                                        "carry": d.get("carry", {}).get("ratio"),
@@ -480,7 +480,7 @@ def run_case(backend, task, checkpoint, log_dir, port=8080, prior=None):
         s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": bud["agent_calls_per_role"]},
                           port=port)
         context = BRIEF + ("\nLab notebook (earlier sessions' candidates; discovery split only; operators may be "
-                           "composed): " + json.dumps(book)[:9000] if book else "")
+                           "composed): " + json.dumps(book)[:10000] if book else "")
         context += "\nFindings so far from other roles: " + json.dumps(notes)[-8000:]
         extra = (" This is a refinement round: act on the evaluator's latest feedback with the remaining budget "
                  f"({case.edit_cap() - case.budget['candidate_edits']} candidate edits allowed this round).") if "#" in step else (

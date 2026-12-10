@@ -114,3 +114,14 @@ def test_report_paired_and_figures(tmp_path):
     plots.weights({"model.a.weight": (np.ones((4, 6)), 0.01 * np.eye(4, 6))}, str(tmp_path / "w"), "t")
     plots.arch_map(str(tmp_path / "a"), "t", {"encoder L0": 0.1}, {"decoder\ncross-attn": 1.0})
     assert (tmp_path / "w.png").exists() and (tmp_path / "a.png").exists()
+
+
+def test_closed_loop_refused_without_offline_pass():
+    import types
+    from wsp import agentic
+    c = agentic.Case.__new__(agentic.Case)
+    c.task, c.edits, c.budget, c.val = "carry_pot", {"E1": {"tensors": {}, "lagging_arm": "left"}}, {"closed_loop": 0}, None
+    c.offline = lambda t, split, arm: {"approach": {"ratio": 0.99}, "carry": {"ratio": 1.0}, "normal_drift_rms": 0.0}
+    c.closed_loop = lambda eid: (_ for _ in ()).throw(AssertionError("must not run"))
+    r = c.evaluate_candidate("E1", closed_loop=True)
+    assert r["offline_accept"] is False and "refused" in r["closed_loop"]["error"] and c.budget["closed_loop"] == 0
