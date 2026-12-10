@@ -12,7 +12,7 @@ duobench:
       1: {name: grasp_and_lift, categories: [C3], attributes: [temporal_synchrony, load_sharing, physical_coupling], status: verified}
       2: {name: place_on_stove, categories: [C3], attributes: [relative_pose, physical_coupling], status: declared}
     policies: {act: RobotControlStack__duobench-act-sim-carry_pot@425dba71bb92e29f23a69aa50439fbf3f8dd7002, pi05: RobotControlStack__duobench-pi05-sim@c4f388df7735604bb4c77625216f180ecb86d410}
-    admission: {act: "14/20 sham, discovery seeds; published 54.0%", pi05: "9/20 sham, discovery seeds (multitask checkpoint)"}
+    admission: {act: "14/20 sham, discovery seeds; published 54.0%. 2 s holds at stage 1, replan-on-release executor vs matched sham (seeds 100-129, 18 nominal successes): left held 15/18 vs 17/18, right held 13/18 vs 17/18 (fixed-clock 15/18, 12/18: small confound on this task)", pi05: "9/20 sham, discovery seeds (multitask checkpoint)"}
     notes: "final_test seeds 1000-1049 were opened for the no-agent edit (2026-12-10); carry_pot final evaluation uses final_test_v2"
   transfer_gate:
     phases:
@@ -35,7 +35,7 @@ duobench:
       1: {name: pick_box_and_hold_door, categories: [C4], attributes: [role_assignment, physical_coupling], status: declared}
       2: {name: place_box_in_microwave, categories: [C2, C4, C5], attributes: [event_ordering, workspace_interference], status: declared}
     policies: {act: RobotControlStack__duobench-act-sim-spring_door@3c156b333cf3018f3ccfc56f23276eb1e0ee3126, pi05: RobotControlStack__duobench-pi05-sim@c4f388df7735604bb4c77625216f180ecb86d410}
-    admission: {act: "6/20, published 22.3%", pi05: "4/20 sham, discovery seeds (multitask checkpoint)"}
+    admission: {act: "6/20, published 22.3%. 2 s holds at stage 1, replan-on-release executor vs matched sham (seeds 100-139, 13 nominal successes): left held 10/13 vs 10/13, right held 9/13 vs 9/13 - no hold effect; the fixed-clock left-hold failure (6/13) targeted by earlier sessions was executor-induced", pi05: "4/20 sham, discovery seeds (multitask checkpoint)"}
   transfer_cube:
     phases:
       0: {name: pick_cube, categories: [C1], attributes: [], status: declared}
