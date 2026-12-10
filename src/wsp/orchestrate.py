@@ -13,7 +13,9 @@ import time
 from . import agent, lab as LB
 
 S, I, N = {"type": "string"}, {"type": "integer"}, {"type": "number"}
-ARM, TASK = {"enum": ["left", "right"]}, {"enum": list(LB.TASKS)}
+ARM = {"enum": ["left", "right"], "description": "the DELAYED (lagging / held) arm; the measured contrast is the OTHER "
+       "arm's response to that delay"}
+TASK = {"enum": list(LB.TASKS)}
 SITE, TOK = {"enum": LB.SITES}, {"enum": list(LB.AL.TOKEN_GROUPS) + ["top"]}   # DuoBench 3 cameras; ALOHA "top"
 SPECS = {
     "list_tasks": ("Admitted tasks: registered phases (simulator stages) with C1-C6 categories, attributes and "
@@ -30,8 +32,10 @@ SPECS = {
     "make_pairs": ("Rendered counterfactual pairs on discovery seeds (all stages, both arms lagging 1-2 s): other-arm "
                    "response and input attribution per stage.", {"task": TASK, "n": I}, ["task"]),
     "declare_target": ("Lock ONE target for the session: task, target phases (stages), category (must be registered "
-                       "for those phases), objective (suppress for C1; strengthen for C2-C6), intervened arm. Cannot "
-                       "be changed. Fixed criteria apply.", {"task": TASK, "phases": {"type": "array", "items": I},
+                       "for those phases), objective (suppress for C1; strengthen for C2-C6), and arm = the DELAYED arm "
+                       "whose delay the other arm should (strengthen) or should not (suppress) respond to. Refused "
+                       "unless every split has >= 8 target pairs (that delayed arm at those stages) and >= 8 protected "
+                       "pairs; the refusal lists the available counts. Once locked it cannot be changed.", {"task": TASK, "phases": {"type": "array", "items": I},
                        "category": {"enum": ["C1", "C2", "C3", "C4", "C5", "C6"]}, "objective": {"enum": ["suppress", "strengthen"]},
                        "arm": ARM, "rationale": S}, ["task", "phases", "category", "objective", "arm"]),
     "patch": ("Activation patching on discovery pairs: share of the target and protected contrasts carried by one "

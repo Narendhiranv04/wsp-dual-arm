@@ -12,6 +12,7 @@ the 'carry' label, so the response-allocation and patching code is shared with t
 import copy
 import json
 import os
+from collections import Counter
 
 import numpy as np
 import yaml
@@ -34,6 +35,7 @@ TASKS = {**{k: {**v, "platform": "duobench"} for k, v in _REG["duobench"].items(
 TASKS = {k: v for k, v in TASKS.items() if v["platform"] in os.environ.get("WSP_PLATFORMS", "duobench").split(",")}
 OBJ, SPLITS = _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
 HZ, OTHER = 30, {"left": "right", "right": "left"}
+MIN_PAIRS = 8   # target and protected pairs required in every split before a target can be locked
 ALLOWED = {"suppress": {"C1"}, "strengthen": {"C2", "C3", "C4", "C5", "C6"}}
 COMPAT = ([f"model.encoder.layers.{i}.{x}" for i in range(4) for x in ("linear1", "linear2", "self_attn.value")]
           + [f"model.decoder.layers.0.{x}" for x in ("linear1", "linear2", "self_attn.value", "multihead_attn.value")]
@@ -324,11 +326,20 @@ class Lab:
                        "protected_phases": [p for p in reg if p not in phases], "rationale": rationale,
                        "criteria": {**OBJ[objective], "closed_loop": OBJ["closed_loop"]},
                        "phase_status": {p: reg[p]["status"] for p in phases}}
+        target, self.target = self.target, None          # locked only if every split can measure the target
+        counts = {}
         for split, n in (("discovery", 4), ("calibration", 6), ("validation", 6)):
             meta, A = self.pairs.get((task, split)) or self._build(task, split, n)
             self.pairs[(task, split)] = (meta, A)
-        self._ref = {}
-        return {"locked": self.target, "pairs": {s: len(self.pairs[(task, s)][0]) for s in ("discovery", "calibration")}}
+            counts[split] = {"target": sum(m["lagging_arm"] == arm and m["stage"] in phases for m in meta),
+                             "protected": sum(m["stage"] not in phases for m in meta),
+                             "by_delayed_arm_and_stage": dict(sorted(Counter(f'{m["lagging_arm"]}@{m["stage"]}' for m in meta).items()))}
+        short = [s for s, c in counts.items() if c["target"] < MIN_PAIRS or c["protected"] < MIN_PAIRS]
+        if short:
+            return {"error": f"not locked: fewer than {MIN_PAIRS} target or protected pairs in {short} for delayed arm "
+                             f"{arm} at phases {phases}; choose phases/arm where pairs exist", "pair_counts": counts}
+        self.target, self._ref = target, {}
+        return {"locked": self.target, "pair_counts": counts}
 
     def _split(self, split, task=None, phases=None):
         """(meta relabelled to target/protected, arrays) for the locked target or an explicit (task, phases)."""
