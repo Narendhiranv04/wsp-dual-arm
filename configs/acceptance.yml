@@ -75,9 +75,16 @@ objectives:
 # its floor), with no nominal regression; acceptance ALSO requires the same improvement on the sealed final-test
 # seeds, so an edit whose development results were seen before G2 existed can only be accepted on fresh data.
 protocols:
-  G2:
+  G2: &g2
     suppress: {target_ratio_max: 0.90, untargeted_direction_ratio_max: 1.10, protected_ratio_range: [0.80, 1.25],
                normal_drift_rms_max: 0.06}
     strengthen: {target_ratio_min: 1.10, protected_ratio_range: [0.80, 1.25], normal_drift_rms_max: 0.06,
                  wait_original_min: 0.0, wait_ratio_min: 1.0}
     closed_loop: {min_effect_by_platform: {aloha: 0.0, duobench: 0.25}, final_test_required: true}
+  # G2.1 (2026-12-10): G2 criteria with the corrected hold executor. A held run re-queries the policy when the hold
+  # ends and executes that chunk from its first step (no stale chunk), and its sham is matched: the same run without
+  # the hold but with one extra query at the same step. G1/G2 holds were fixed-clock (release discontinuity; see
+  # docs/03_METHOD.md), so their closed-loop conclusions on held conditions are labelled confounded.
+  G2.1:
+    <<: *g2
+    hold_executor: replan_on_release

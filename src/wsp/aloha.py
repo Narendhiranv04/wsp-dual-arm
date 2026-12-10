@@ -68,10 +68,11 @@ def ground_truth(env, reward):
 
 
 def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None,
-            replan_on_release=False, **_):
+            replan_on_release=False, replan_at=None, **_):
     """hold = (arm, t0, n_steps); t0 is a step or "stage:k". replay = executed commands [T, 14] (no policy).
     replan_on_release: query the policy afresh when a hold ends and execute that chunk from its first step (default
-    False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release)."""
+    False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release).
+    replan_at: one extra query at that step (the matched sham for a replanned held run: same query schedule)."""
     from . import policy as P
     own = env is None
     env = env or make_env(task)
@@ -83,9 +84,10 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
                 break
             ex = np.asarray(replay[t], np.float64).copy()
         else:
-            release = replan_on_release and start is not None and t == start + hold[2]
+            release = (replan_on_release and start is not None and t == start + hold[2]) or t == replan_at
             if chunk is None or t - qt >= horizon or release:
                 chunk, qt = P.infer(pol, pre, post, to_batch(obs))[1], t
+                rec.setdefault("queries", []).append(t)
                 if release:
                     rec["replanned_at"] = t
             ex = np.asarray(chunk[t - qt], np.float64).copy()

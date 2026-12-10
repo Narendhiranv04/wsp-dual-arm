@@ -68,3 +68,21 @@ def test_protocol_g2_overrides_and_final_test(tmp_path, monkeypatch):
     L.budget["closed_loop"] = 0
     res = L.evaluate("E01_x", closed_loop=True)
     assert res["final_test"]["accept"] is False and res["accepted"] is False   # validation pass, final test fails
+
+
+def test_hold_executor_matched_sham(tmp_path):
+    calls = []
+
+    class D:
+        @staticmethod
+        def rollout(p, a, b, task, seed, **k):
+            calls.append(k)
+            return {"replanned_at": 140, "success": True} if k.get("replan_on_release") else {"success": False, **k}
+
+    fixed = LB.Lab(str(tmp_path / "a"), protocol="G2")
+    assert fixed.executor == "fixed_clock"
+    held, sham = fixed._held(D, (None, None, None), "t", 1, ("right", 40, 100), None, 100, "nominal")
+    assert sham == "nominal" and "replan_on_release" not in calls[-1]
+    fair = LB.Lab(str(tmp_path / "b"), protocol="G2.1")
+    held, sham = fair._held(D, (None, None, None), "t", 1, ("right", 40, 100), None, 100, "nominal")
+    assert held["replanned_at"] == 140 and sham["replan_at"] == 140 and "hold" not in sham

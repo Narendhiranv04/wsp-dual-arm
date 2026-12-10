@@ -62,6 +62,8 @@ def invariance(self, ck, out_dir, pols, e, env, hor, hold):
     out = {"changed_tensors": changed, "outside_edit": sorted(set(changed) - set(e["tensors"])),
            "buffers_differing": bufs, "config_files_differing": files, "physics_opt": opt,
            "executor": {"control_hz": self._hz(self.target["task"]), "executed_chunk_steps": hor, "hold_steps": hold,
+                        "hold_release": getattr(self, "executor", "fixed_clock"),
+                        "temporal_aggregation": "none (stateless predict_action_chunk per query)",
                         "same_env_object_for_both": True}}
     out["ok"] = not (out["outside_edit"] or bufs or files)
     return out
@@ -71,7 +73,7 @@ def cl_rows(self, D, pols, T, seeds, reps, hold, hor, trig, env):
     for s in seeds:
         r = {"seed": s}
         for name, (p, a, b) in pols.items():
-            succ, inh, hs = [], {arm: [] for arm in OTHER}, {arm: [] for arm in OTHER}
+            succ, inh, hs, ms = [], {arm: [] for arm in OTHER}, {arm: [] for arm in OTHER}, {arm: [] for arm in OTHER}
             tsucc = []
             for _ in range(reps):
                 sham = D.rollout(p, a, b, T["task"], s, env=env, horizon=hor)
@@ -81,9 +83,10 @@ def cl_rows(self, D, pols, T, seeds, reps, hold, hor, trig, env):
                 for arm in OTHER:
                     if t0 is None:
                         continue
-                    held = D.rollout(p, a, b, T["task"], s, hold=(arm, t0, hold), env=env, horizon=hor)
+                    held, msham = self._held(D, (p, a, b), T["task"], s, (arm, t0, hold), env, hor, sham)
                     hs[arm].append(bool(held["success"]))
-                    es, eh = self._events(sham), self._events(held)
+                    ms[arm].append(bool(msham["success"]))
+                    es, eh = self._events(msham), self._events(held)
                     nx = lambda ev: next(((t, k) for t, k in ev[OTHER[arm]] if t >= t0), (None, None))
                     (ts, ks), (th, kh) = nx(es), nx(eh)
                     if ts is not None and th is not None and ks == kh:
@@ -93,6 +96,7 @@ def cl_rows(self, D, pols, T, seeds, reps, hold, hor, trig, env):
             for arm in OTHER:
                 r[f"{name}_{arm}"] = float(np.mean(inh[arm])) if inh[arm] else None
                 r[f"{name}_{arm}_held_success"] = float(np.mean(hs[arm])) if hs[arm] else None
+                r[f"{name}_{arm}_matched_sham_success"] = float(np.mean(ms[arm])) if ms[arm] else None
         rows.append(r)
     return rows
 

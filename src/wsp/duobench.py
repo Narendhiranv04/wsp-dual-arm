@@ -69,8 +69,10 @@ def ground_truth(obs, info):
 
 
 def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, video=None, capture=None,
-            replay=None, env=None):
+            replay=None, env=None, replan_on_release=False, replan_at=None):
     """One episode. hold=(arm, t0, n_steps); t0 is a step or "stage:k" (first step at which stage >= k). replay=recorded executed actions [T, A] (no policy queries).
+    replan_on_release: query afresh when a hold ends and execute that chunk from its first step (default False = fixed
+    clock: the chunk index keeps running during the hold). replan_at: one extra query at that step (matched sham).
 
     capture: module names whose inputs are recorded at every query (with the exact input batches), for offline
     counterfactual contrasts. Returns arrays/lists; `chunks` holds (step, normalized, physical chunk) per query.
@@ -82,7 +84,7 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
     lay, dim = layout(obs)
     instr, shapes = info.get("instruction", ""), (image_shapes(pol) if pol is not None else {})
     rec = {"raw": [], "exec": [], "state": [], "gt": [], "chunks": []}
-    frames, chunk, last, start = [], None, None, None
+    frames, chunk, last, start, qt = [], None, None, None, 0
     for t in range(max_steps):
         stage = int(info.get("stage", 0))
         if replay is not None:
@@ -90,7 +92,11 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
                 break
             raw = np.asarray(replay[t], np.float64)
         else:
-            if t % horizon == 0:
+            release = (replan_on_release and start is not None and t == start + hold[2]) or t == replan_at
+            if chunk is None or t - qt >= horizon or release:
+                qt = t
+                if release:
+                    rec["replanned_at"] = t
                 batch = to_batch(obs, instr, shapes)
                 if capture:
                     with P.Capture(pol, capture) as cap:
@@ -101,7 +107,7 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
                     norm, phys = P.infer(pol, pre, post, batch)
                 rec["chunks"].append((t, norm.astype(np.float32), phys.astype(np.float32)))
                 chunk = phys
-            raw = chunk[t % horizon]
+            raw = chunk[t - qt]
         ex = raw.copy()
         if hold is not None and start is None and (t >= hold[1] if isinstance(hold[1], int)
                                                    else rec["gt"] and stage >= int(hold[1].split(":")[1])):

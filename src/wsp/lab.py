@@ -90,6 +90,7 @@ class Lab:
         if protocol not in PROTOCOLS:
             raise ValueError(f"protocol must be one of {list(PROTOCOLS)}")
         self.log_dir, self.protocol = log_dir, protocol
+        self.executor = PROTOCOLS[protocol].get("hold_executor", "fixed_clock")
         os.makedirs(os.path.join(log_dir, "pairs"), exist_ok=True)
         self._pol, self._env, self._sham, self._ref = {}, {}, {}, {}
         self.target, self.pairs, self.edits, self.records = None, {}, {}, []
@@ -228,6 +229,19 @@ class Lab:
                                                   for e in ev.values()]) for a in OTHER},
                 "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
 
+    def _held(self, D, pol, task, seed, hold, env, hor, sham):
+        """One held run and its sham under the protocol's hold executor. fixed_clock: the chunk index keeps running
+        during the hold (G1/G2; release discontinuity) and the sham is the nominal run. replan_on_release: the policy
+        is re-queried when the hold ends and that chunk executes from its first step; the sham is matched (same seed,
+        no hold, one extra query at the release step), so both have the same query schedule."""
+        p, a, b = pol
+        if self.executor != "replan_on_release":
+            return D.rollout(p, a, b, task, seed, hold=hold, env=env, horizon=hor), sham
+        held = D.rollout(p, a, b, task, seed, hold=hold, env=env, horizon=hor, replan_on_release=True)
+        if held.get("replanned_at") is None:
+            return held, sham
+        return held, D.rollout(p, a, b, task, seed, env=env, horizon=hor, replan_at=held["replanned_at"])
+
     @_cached
     def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy=None, executed_steps=None):
         """Hold one arm (joints + gripper frozen at its last command) for duration_s from the trigger; report the
@@ -249,7 +263,7 @@ class Lab:
             if t0 is None:
                 rows.append({"seed": s, "skipped": "trigger not reached in sham"})
                 continue
-            held = D.rollout(pol, pre, post, task, s, hold=(arm, t0, hold), env=self._envr(task), horizon=hor)
+            held, sham = self._held(D, (pol, pre, post), task, s, (arm, t0, hold), self._envr(task), hor, sham)
             es, eh = self._events(sham), self._events(held)
             nx = lambda e: next(((t, k) for t, k in e[other] if t >= t0), (None, None))
             (ts, ks), (th, kh) = nx(es), nx(eh)
@@ -261,7 +275,8 @@ class Lab:
                          "success_sham": sham["success"], "success_held": bool(held["success"])})
         ok = [r for r in rows if "skipped" not in r]
         return {"task": task, "held_arm": arm, "trigger": trigger, "hold_s": duration_s, "per_seed": rows,
-                "intervention_type": "diagnostic arm hold" + (f" + executor re-planning every {hor} steps" if executed_steps else ""),
+                "intervention_type": "diagnostic arm hold" + (f" + executor re-planning every {hor} steps" if executed_steps else "")
+                + f" (hold executor: {self.executor})",
                 "median_inheritance": _med([r["inheritance"] for r in ok]),
                 "success_sham": sum(r["success_sham"] for r in ok), "success_held": sum(r["success_held"] for r in ok)}
 
