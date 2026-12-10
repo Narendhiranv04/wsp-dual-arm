@@ -138,3 +138,21 @@ def arch_map(path, title, edited, mediation):
     ax.set_title(title, fontsize=10)
     _save(fig, path)
     plt.close(fig)
+
+
+def heat(M, rows, cols, path, title, cbar="fraction"):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    M = np.asarray(M, float)
+    fig, ax = plt.subplots(figsize=(1.2 * len(cols) + 2.5, 0.55 * len(rows) + 1.6))
+    im = ax.imshow(M, cmap="viridis", vmin=0, vmax=max(1.0, np.nanmax(M)))
+    ax.set_xticks(range(len(cols)), cols, fontsize=8, rotation=20)
+    ax.set_yticks(range(len(rows)), rows, fontsize=8)
+    for i in range(M.shape[0]):
+        for j in range(M.shape[1]):
+            ax.text(j, i, f"{M[i, j]:.2f}", ha="center", va="center", fontsize=7, color="w" if M[i, j] < 0.6 else "k")
+    fig.colorbar(im, ax=ax, fraction=0.04, label=cbar)
+    ax.set_title(title, fontsize=9)
+    _save(fig, path)
+    plt.close(fig)

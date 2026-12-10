@@ -99,9 +99,14 @@ def metrics(out_b, out_c, meta, lagging_arm, ref_b=None):
             "normal": (out_b if ref_b is None else out_b - ref_b).ravel()}
 
 
-def patch_layer(pol, A, meta, lagging_arm, layer):
+TOKEN_GROUPS = {"latent": slice(0, 1), "state": slice(1, 2), "head": slice(2, 51), "left_wrist": slice(51, 100),
+                "right_wrist": slice(100, 149)}   # ACT encoder sequence: latent, state, 3 x 7x7 camera tokens (config order)
+
+
+def patch_layer(pol, A, meta, lagging_arm, layer, tokens=None):
     """Activation patching: run base tokens but replace `layer`'s output with its counterfactual output. Returns the
-    fraction of the responding arm's contrast reproduced, per phase (1 = the layer mediates all of it)."""
+    fraction of the responding arm's contrast reproduced, per phase (1 = the layer mediates all of it).
+    tokens: optional TOKEN_GROUPS name; only those sequence positions of an encoder-side output are patched."""
     mod = dict(pol.named_modules())[layer.removesuffix(".value")]
     idx = [i for i, m in enumerate(meta) if m["lagging_arm"] == lagging_arm]
     keep = []
@@ -110,7 +115,14 @@ def patch_layer(pol, A, meta, lagging_arm, layer):
     C.replay(pol, A["cf_tok"][idx], A["pos"], batch=len(idx))
     h.remove()
     it = iter(keep)
-    h = mod.register_forward_hook(lambda m, a, o: (next(it), *o[1:]) if isinstance(o, tuple) else next(it))
+    sl = TOKEN_GROUPS[tokens] if tokens else slice(None)
+
+    def swap(m, a, o):
+        cf, base = next(it), first(o)
+        out = base.clone()
+        out[sl] = cf[sl]
+        return (out, *o[1:]) if isinstance(o, tuple) else out
+    h = mod.register_forward_hook(swap)
     patched = C.replay(pol, A["base_tok"][idx], A["pos"], batch=len(idx))
     h.remove()
     base, cf = C.replay(pol, A["base_tok"][idx], A["pos"]), C.replay(pol, A["cf_tok"][idx], A["pos"])

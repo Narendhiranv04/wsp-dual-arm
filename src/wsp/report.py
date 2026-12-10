@@ -183,3 +183,23 @@ def bidir_sweep(ck, out, strengths=(0.15, 0.2, 0.25, 0.3), caps=(0.05, 0.1), tol
             if v["offline_accept"]:
                 f.write(json.dumps({"closed_loop": c.closed_loop(ok[0]["edit_id"])}, default=str) + "\n")
     return rows
+
+
+def token_localization(ck, out_dir):
+    """Which encoder positions carry the coupling into the decoder: patch one token group (state, head, left wrist,
+    right wrist camera) of each encoder layer's output from the counterfactual into the base run (discovery pairs)."""
+    from . import plots
+    os.makedirs(out_dir, exist_ok=True)
+    c = agentic.Case(TASK, ck, os.path.join(agentic.ROOT, "runs", "agent", "tokloc"))
+    sites = [f"model.encoder.layers.{i}" for i in range(4)]
+    groups = [g for g in AL.TOKEN_GROUPS if g != "latent"]
+    res = {}
+    for arm in ("left", "right"):
+        res[arm] = {s: {g: AL.patch_layer(c.pol, c.disc[1], c.disc[0], arm, s, tokens=g) for g in groups} for s in sites}
+        for ph in ("approach", "carry"):
+            M = [[res[arm][s][g][ph] for g in groups] for s in sites]
+            plots.heat(M, [s.replace("model.encoder.layers.", "encoder L") + " output" for s in sites], groups,
+                       f"{out_dir}/tokens_{arm}_lagging_{ph}",
+                       f"Share of the {ph} contrast carried by one token group ({arm} arm lagging; discovery pairs)")
+    json.dump(res, open(f"{out_dir}/token_localization.json", "w"), indent=1)
+    return res
