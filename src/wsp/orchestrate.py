@@ -19,7 +19,7 @@ SPECS = {
     "list_tasks": ("Admitted tasks: registered phases (simulator stages) with C1-C6 categories, attributes and "
                    "declared/verified status; admission evidence.", {}, []),
     "inspect_policy": ("Architecture, token groups, localization sites, editable tensors and operators.", {"task": TASK}, ["task"]),
-    "inspect_tensor": ("Shape, norm, singular values of one parameter.", {"task": TASK, "name": S}, ["task", "name"]),
+    "inspect_tensor": ("Shape, norm, singular values of one editable tensor (names as in inspect_policy) or parameter.", {"task": TASK, "name": S}, ["task", "name"]),
     "baseline": ("Nominal rollouts on discovery seeds: success, stage reached, stage-entry and grasp times, collisions.",
                  {"task": TASK, "n": I}, ["task"]),
     "intervene": ("Physical intervention: hold one arm for duration_s from a trigger (start | stage:<k> | grasp:<arm> "

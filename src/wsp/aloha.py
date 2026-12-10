@@ -68,7 +68,7 @@ def main(task, checkpoint, seeds, out, horizon=100, holds=()):
         for s in range(*seeds):
             row = {"sham": rollout(pol, pre, post, task, s, horizon, env=env)}
             for arm, trig, sec in holds:
-                t0 = int(trig) if str(trig).isdigit() else trig
+                t0 = 0 if trig == "start" else int(trig) if str(trig).isdigit() else trig
                 row[f"hold_{arm}_{trig}_{sec}"] = rollout(pol, pre, post, task, s, horizon, (arm, t0, int(sec * HZ)), env)
             f.write(json.dumps(row) + "\n")
             f.flush()

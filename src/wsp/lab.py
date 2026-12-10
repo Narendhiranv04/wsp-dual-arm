@@ -131,12 +131,17 @@ class Lab:
                                "input projections are not editable in this version", "operators": OPERATORS}
 
     def inspect_tensor(self, task, name):
-        P = dict(self._policy(task)[0].named_parameters())
-        if name not in P:
-            return {"error": "unknown parameter"}
-        W = P[name].detach().double().cpu().numpy()
+        pol = self._policy(task)[0]
+        P, rows = dict(pol.named_parameters()), None
+        if name in COMPAT or name.removesuffix(".weight") in COMPAT:       # editable tensor (value = in_proj rows)
+            name, W, rows = AL.weight_of(pol, name.removesuffix(".weight"))
+            W = W[rows]
+        elif name in P:
+            W = P[name].detach().double().cpu().numpy()
+        else:
+            return {"error": f"unknown parameter; use an editable tensor {COMPAT} or a parameter name"}
         sv = np.linalg.svd(W.reshape(W.shape[0], -1), compute_uv=False) if W.ndim > 1 else np.abs(W)
-        return {"name": name, "shape": list(W.shape), "fro_norm": _r(np.linalg.norm(W)), "top_singular_values":
+        return {"name": name, "rows": rows and [rows.start, rows.stop], "shape": list(W.shape), "fro_norm": _r(np.linalg.norm(W)), "top_singular_values":
                 [_r(x) for x in sv[:8]], "effective_rank_99pct": int(np.searchsorted(np.cumsum(sv ** 2) / (sv ** 2).sum(), 0.99) + 1)}
 
     # ----- task selection and behavioural diagnosis ----------------------------------------------------------
