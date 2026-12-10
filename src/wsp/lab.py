@@ -38,6 +38,22 @@ SITES = [f"model.encoder.layers.{i}" for i in range(4)] + [f"model.encoder.layer
 OPERATORS = ["protected_contrast", "alphaedit", "memit", "emmet", "rank_one", "leace", "project_out", "neuron"]
 
 
+def _cached(fn):
+    """Identical repeated probes return the earlier result without charging the probe budget."""
+    def wrap(self, *a, **k):
+        key = (fn.__name__, a, tuple(sorted(k.items())))
+        cache = self.__dict__.setdefault("_probe_cache", {})
+        if key not in cache:
+            out = fn(self, *a, **k)
+            if isinstance(out, dict) and "error" in out:
+                return out
+            cache[key] = out
+            return out
+        return {"cached": True, **cache[key]}
+    wrap.__name__, wrap.__doc__ = fn.__name__, fn.__doc__
+    return wrap
+
+
 def _r(x, n=4):
     return round(float(x), n) if x is not None and np.isfinite(x) else None
 
@@ -149,6 +165,7 @@ class Lab:
         return {t: {"phases": v["phases"], "admission": v.get("admission"), "policies": list(v["policies"]),
                     "editable": "act"} for t, v in TASKS.items()}
 
+    @_cached
     def baseline(self, task, n=10, policy="act"):
         if (e := self._probe_ok(task)):
             return e
@@ -163,6 +180,7 @@ class Lab:
                                                   for e in ev.values()]) for a in OTHER},
                 "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
 
+    @_cached
     def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy="act"):
         """Hold one arm (joints + gripper frozen at its last command) for duration_s from the trigger; report the
         other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham."""
@@ -193,6 +211,7 @@ class Lab:
                 "median_inheritance": _med([r["inheritance"] for r in ok]),
                 "success_sham": sum(r["success_sham"] for r in ok), "success_held": sum(r["success_held"] for r in ok)}
 
+    @_cached
     def necessity(self, task, arm, trigger="start", duration_s=2.0, n=8):
         """Open-loop physical necessity: replay each successful sham's commands with only `arm` delayed by
         duration_s at the trigger (other arm on schedule) and, as control, with both arms delayed. If the control
@@ -241,6 +260,7 @@ class Lab:
             files.append(f)
         return C.load_pairs(files)
 
+    @_cached
     def make_pairs(self, task, n=4):
         """Discovery counterfactual pairs for a task (all stages, both arms lagging 1 s and 2 s), with the other
         arm's response and input attribution summarised per stage."""
