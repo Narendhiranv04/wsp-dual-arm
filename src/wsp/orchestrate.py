@@ -16,7 +16,9 @@ S, I, N = {"type": "string"}, {"type": "integer"}, {"type": "number"}
 ARM = {"enum": ["left", "right"], "description": "the DELAYED (lagging / held) arm; the measured contrast is the OTHER "
        "arm's response to that delay"}
 TASK = {"enum": list(LB.TASKS)}
-SITE, TOK = {"enum": LB.SITES}, {"enum": list(LB.AL.TOKEN_GROUPS) + ["top"]}   # DuoBench 3 cameras; ALOHA "top"
+SITE = {"enum": LB.SITES}
+TOK = {"enum": sorted({g for t in LB.TASKS for g in getattr(LB.Lab._plat(t), "TOKEN_GROUPS", LB.AL.TOKEN_GROUPS)}),
+       "description": "encoder token group of the session's policy (see inspect_policy)"}
 SPECS = {
     "list_tasks": ("Admitted tasks: registered phases (simulator stages) with C1-C6 categories, attributes and "
                    "declared/verified status; admission evidence.", {}, []),
