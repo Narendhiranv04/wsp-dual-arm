@@ -69,3 +69,14 @@ def test_emmet_projection_neuron():
     dT, dP = np.zeros((10, 8)), np.zeros((10, 8)); dT[3] = 5.0; dP[4] = 5.0
     dW, info = O.neuron(W, dT, dP, rng.normal(size=(10, 30)), k=1)
     assert info["units"] == [3] and np.allclose(dW[:, 3], -W[:, 3]) and not np.delete(dW, 3, 1).any()
+
+
+def test_neuron_ignores_silent_units():
+    import numpy as np
+    from wsp import operators as O
+    rng = np.random.default_rng(0)
+    K = rng.normal(size=(20, 50)); K[:5] = 0.0                      # 5 dead units
+    dT = rng.normal(size=(20, 30)) * 0.1; dT[:5] = 1e-9; dT[7] *= 20  # unit 7 is target-selective
+    dP = rng.normal(size=(20, 30)) * 0.1; dP[:5] = 0.0
+    _, info = O.neuron(np.ones((4, 20)), dT, dP, K, k=1)
+    assert info["units"] == [7]

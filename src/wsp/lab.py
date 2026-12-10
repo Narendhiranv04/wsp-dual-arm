@@ -27,7 +27,10 @@ def _cfg(name):
     return yaml.safe_load(open(os.path.join(REPO, "configs", name)))
 
 
-TASKS, OBJ, SPLITS = _cfg("tasks.yml")["duobench"], _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
+_REG = _cfg("tasks.yml")
+TASKS = {**{k: {**v, "platform": "duobench"} for k, v in _REG["duobench"].items()},
+         **{f"aloha_{k}": {**v, "platform": "aloha"} for k, v in (_REG.get("aloha") or {}).items()}}
+OBJ, SPLITS = _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
 HZ, OTHER = 30, {"left": "right", "right": "left"}
 ALLOWED = {"suppress": {"C1"}, "strengthen": {"C2", "C3", "C4", "C5", "C6"}}
 COMPAT = ([f"model.encoder.layers.{i}.{x}" for i in range(4) for x in ("linear1", "linear2", "self_attn.value")]
@@ -74,6 +77,22 @@ class Lab:
         self.round_cap, self._task = None, None
 
     # ----- infrastructure -------------------------------------------------------------------------------------
+    @staticmethod
+    def _plat(task):
+        """Simulator platform module (duobench | aloha), same interface: rollout, shifted_commands, contrast API."""
+        import importlib
+        return importlib.import_module(f".{TASKS[task]['platform']}", __package__)
+
+    def _hz(self, task):
+        return getattr(self._plat(task), "HZ", HZ)
+
+    def _horizon(self, task, kind="act"):
+        return 50 if kind == "pi05" else getattr(self._plat(task), "HORIZON", 30)
+
+    def _groups(self, task=None):
+        task = task or (self.target or {}).get("task") or self._task
+        return getattr(self._plat(task), "TOKEN_GROUPS", AL.TOKEN_GROUPS) if task else AL.TOKEN_GROUPS
+
     def _policy(self, task, kind="act"):
         if (task, kind) not in self._pol:
             from . import policy as P
@@ -86,16 +105,14 @@ class Lab:
         return self._pol[(task, kind)]
 
     def _envr(self, task):
-        from . import duobench as D
         if task not in self._env:
-            self._env[task] = D.make_env(task)
+            self._env[task] = self._plat(task).make_env(task)
         return self._env[task]
 
     def _sham_run(self, task, seed, kind="act"):
         if (task, kind, seed) not in self._sham:
-            from . import duobench as D
             pol, pre, post = self._policy(task, kind)
-            r = D.rollout(pol, pre, post, task, seed, env=self._envr(task), horizon=30 if kind == "act" else 50)
+            r = self._plat(task).rollout(pol, pre, post, task, seed, env=self._envr(task), horizon=self._horizon(task, kind))
             self._sham[(task, kind, seed)] = {k: r[k] for k in ("gt", "exec", "layout", "success", "max_stage")}
         return self._sham[(task, kind, seed)]
 
@@ -135,13 +152,15 @@ class Lab:
     def inspect_policy(self, task):
         pol = self._policy(task)[0]
         cfg, P = pol.config, dict(pol.named_parameters())
-        return {"type": "ACT (LeRobot)", "params_total": int(sum(p.numel() for p in pol.parameters())),
+        dof = "0..6" if TASKS[task]["platform"] == "duobench" else "0..5"
+        return {"type": "ACT (LeRobot)", "platform": TASKS[task]["platform"], "control_hz": self._hz(task),
+                "executed_chunk_steps": self._horizon(task), "params_total": int(sum(p.numel() for p in pol.parameters())),
                 "inputs": {k: list(v.shape) for k, v in cfg.input_features.items()},
-                "action_layout": "[left_joint_0..6, left_gripper, right_joint_0..6, right_gripper]",
-                "encoder_sequence": "latent token, state token (both arms, one 16->512 projection), 3 cameras x 7x7 "
-                                    "ResNet-18 tokens (head, left_wrist, right_wrist)",
+                "action_layout": f"[left_joint_{dof}, left_gripper, right_joint_{dof}, right_gripper]",
+                "encoder_sequence": "latent token, state token (both arms, one linear projection), then ResNet-18 "
+                                    "feature tokens per camera (token_groups give the slices)",
                 "decoder": "1 layer; input is all zeros, so observations reach actions only through cross-attention",
-                "token_groups": list(AL.TOKEN_GROUPS), "localization_sites": SITES,
+                "token_groups": {k: [v.start, v.stop] for k, v in self._groups(task).items()}, "localization_sites": SITES,
                 "editable_tensors": {t: list(AL.weight_of(pol, t)[1][AL.weight_of(pol, t)[2]].shape) for t in COMPAT},
                 "editability": "tensors downstream of the encoder input tokens (exact token replay); backbone and "
                                "input projections are not editable in this version", "operators": OPERATORS}
@@ -169,14 +188,15 @@ class Lab:
     def baseline(self, task, n=10, policy="act"):
         if (e := self._probe_ok(task)):
             return e
+        hz = self._hz(task)
         runs = {s: self._sham_run(task, s, policy) for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"]))}
         ev = {s: self._events(r) for s, r in runs.items()}
         stages = sorted({k for e in ev.values() for k in e["stage"]})
         return {"task": task, "policy": policy, "seeds": list(runs), "success": sum(r["success"] for r in runs.values()),
                 "n": len(runs), "max_stage_histogram": {k: sum(r["max_stage"] == k for r in runs.values()) for k in stages},
-                "median_stage_entry_s": {k: _med([e["stage"][k] / HZ if e["stage"].get(k) is not None else None
+                "median_stage_entry_s": {k: _med([e["stage"][k] / hz if e["stage"].get(k) is not None else None
                                                   for e in ev.values()]) for k in stages},
-                "median_first_grasp_s": {a: _med([next((t / HZ for t, k in e[a] if k == "grasp"), None)
+                "median_first_grasp_s": {a: _med([next((t / hz for t, k in e[a] if k == "grasp"), None)
                                                   for e in ev.values()]) for a in OTHER},
                 "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
 
@@ -186,7 +206,7 @@ class Lab:
         other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham."""
         if (e := self._probe_ok(task)):
             return e
-        from . import duobench as D
+        D, HZ = self._plat(task), self._hz(task)
         pol, pre, post = self._policy(task, policy)
         hold, other, rows = int(float(duration_s) * HZ), OTHER[arm], []
         for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"])):
@@ -196,7 +216,7 @@ class Lab:
                 rows.append({"seed": s, "skipped": "trigger not reached in sham"})
                 continue
             held = D.rollout(pol, pre, post, task, s, hold=(arm, t0, hold), env=self._envr(task),
-                             horizon=30 if policy == "act" else 50)
+                             horizon=self._horizon(task, policy))
             es, eh = self._events(sham), self._events(held)
             nx = lambda e: next(((t, k) for t, k in e[other] if t >= t0), (None, None))
             (ts, ks), (th, kh) = nx(es), nx(eh)
@@ -218,7 +238,7 @@ class Lab:
         succeeds but the one-arm delay fails, the partner's timing in that phase is physically required."""
         if (e := self._probe_ok(task)):
             return e
-        from . import duobench as D
+        D, HZ = self._plat(task), self._hz(task)
         hold, res = int(float(duration_s) * HZ), {"one_arm": 0, "both": 0, "n": 0}
         for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"])):
             sham = self._sham_run(task, s)
@@ -237,7 +257,7 @@ class Lab:
 
     # ----- counterfactual pairs -------------------------------------------------------------------------------
     def _build(self, task, split, n, stages=None, attribution=False):
-        from . import duobench as D
+        D, hz = self._plat(task), self._hz(task)
         pol, pre, post = self._policy(task)
         files, a, b = [], *SPLITS[split]
         for s in range(a, b):
@@ -245,11 +265,11 @@ class Lab:
                 break
             f = os.path.join(self.log_dir, "pairs", f"{task}_{split}_s{s}.npz")
             if not os.path.exists(f):
-                sham = D.rollout(pol, pre, post, task, s, env=self._envr(task))
+                sham = D.rollout(pol, pre, post, task, s, env=self._envr(task), horizon=self._horizon(task))
                 if not sham["success"]:
                     continue
                 pairs = C.build(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"],
-                                attribution=attribution, stages=stages)
+                                attribution=attribution, stages=stages, D=D, lags=(hz, 2 * hz))
                 if not pairs:
                     continue
                 keep = ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows") + tuple(
@@ -323,19 +343,20 @@ class Lab:
         return meta, A
 
     # ----- localization ---------------------------------------------------------------------------------------
-    @staticmethod
-    def _norm(layer, tokens=None):
+    def _norm(self, layer, tokens=None):
         layer = layer if layer.startswith("model.") else "model." + layer
         if layer not in SITES + COMPAT:
             raise ValueError(f"unknown site {layer}; sites: {SITES}")
-        if tokens is not None and (tokens not in AL.TOKEN_GROUPS or not layer.startswith("model.encoder")):
-            raise ValueError(f"token groups {list(AL.TOKEN_GROUPS)} apply to encoder sites only")
+        if tokens is not None and (tokens not in self._groups() or not layer.startswith("model.encoder")):
+            raise ValueError(f"token groups {list(self._groups())} (this policy) apply to encoder sites only")
         return layer
 
     def patch(self, layer, arm, tokens=None, task=None, phases=None):
+        self._task = task or self._task
         layer = self._norm(layer, tokens)
         meta, A = self._split("discovery", task, phases)
-        f = AL.patch_layer(self._policy(task or self.target["task"])[0], A, meta, arm, layer, tokens=tokens)
+        f = AL.patch_layer(self._policy(task or self.target["task"])[0], A, meta, arm, layer, tokens=tokens,
+                          groups=self._groups(task))
         return {"layer": layer, "tokens": tokens, "share_of_target_contrast": f["approach"],
                 "share_of_protected_contrast": f["carry"]}
 
@@ -353,14 +374,14 @@ class Lab:
         elif layer.startswith("model.decoder"):
             X = X[:30].transpose(2, 1, 0)
         else:
-            X = X[AL.TOKEN_GROUPS[tokens] if tokens else slice(None)].transpose(2, 1, 0)
+            X = X[self._groups()[tokens] if tokens else slice(None)].transpose(2, 1, 0)
         return X.reshape(X.shape[0], -1)
 
     def subspace(self, layer, arm, tokens=None, k=6, task=None, phases=None):
         """Do the unnecessary (target-phase) and necessary (protected-phase) contrasts share feature directions at
         this site? Principal cosines, energy of the target contrast outside the protected / normal subspaces."""
+        self._task = task or self._task
         layer = self._norm(layer, tokens)
-        self._task = task
         meta, A = self._split("discovery", task, phases)
         it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
         ip = [i for i, m in enumerate(meta) if m["phase"] == "carry"]
@@ -387,8 +408,8 @@ class Lab:
     def phase_probe(self, layer, tokens=None, task=None, phases=None):
         """Is the target-vs-protected phase linearly decodable from normal activations here (closed-form ridge
         discriminant, leave-one-seed-out)? Decodable phase context is a precondition for context-dependent edits."""
+        self._task = task or self._task
         layer = self._norm(layer, tokens)
-        self._task = task
         meta, A = self._split("discovery", task, phases)
         idx = list(range(len(meta)))
         X = self._site(layer, "base", idx, A, tokens)
@@ -421,7 +442,7 @@ class Lab:
         Pm = torch.as_tensor(np.eye(Q.shape[0]) - float(strength) * Q @ Q.T, dtype=torch.float32)
         pol = self._policy(self.target["task"])[0]
         mod, dev = dict(pol.named_modules())[layer], next(pol.parameters()).device
-        sl = AL.TOKEN_GROUPS[tokens] if tokens else slice(None)
+        sl = self._groups()[tokens] if tokens else slice(None)
 
         def hook(m, a, o):
             x = (o[0] if isinstance(o, tuple) else o).clone()
@@ -609,11 +630,13 @@ class Lab:
         self._ledger({"event": "evaluation", **res})
         return res
 
-    def _closed_loop(self, edit_id, n=16, hold=60):
+    def _closed_loop(self, edit_id, n=16, hold=None):
         """Save the edited copy, reload it independently, run paired development-validation rollouts (nominal and
         a hold of each arm at the target phase entry) for original and edited policies."""
-        from . import duobench as D, policy as P
+        from . import policy as P
         T, e = self.target, self.edits[edit_id]
+        D, hz, hor = self._plat(T["task"]), self._hz(T["task"]), self._horizon(T["task"])
+        hold = hold if hold is not None else 2 * hz
         ck = os.path.join(ROOT, "models", TASKS[T["task"]]["policies"]["act"])
         pol = P.load(ck, "act")[0]
         for nme, d in e["tensors"].items():
@@ -627,14 +650,14 @@ class Lab:
         for s in self._seeds("validation", n):
             r = {"seed": s}
             for name, (p, a, b) in pols.items():
-                sham = D.rollout(p, a, b, T["task"], s, env=env)
+                sham = D.rollout(p, a, b, T["task"], s, env=env, horizon=hor)
                 t0 = self._t0(sham, trig)
                 r[f"{name}_success"] = bool(sham["success"])
                 for arm in OTHER:
                     if t0 is None:
                         r[f"{name}_{arm}"] = None
                         continue
-                    held = D.rollout(p, a, b, T["task"], s, hold=(arm, t0, hold), env=env)
+                    held = D.rollout(p, a, b, T["task"], s, hold=(arm, t0, hold), env=env, horizon=hor)
                     es, eh = self._events(sham), self._events(held)
                     nx = lambda ev: next(((t, k) for t, k in ev[OTHER[arm]] if t >= t0), (None, None))
                     (ts, ks), (th, kh) = nx(es), nx(eh)

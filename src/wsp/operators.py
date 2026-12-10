@@ -117,11 +117,13 @@ def project_out(W, b, rows, Yt, Yp, k=2, strength=1.0, protect_energy=0.99):
 
 
 def neuron(W, dK_target, dK_protect, K_normal, k=16, strength=1.0, eps=1e-8):
-    """Select k input units by selectivity = rms(target contrast) / (rms(protected contrast) + 0.1 std(normal)),
-    scale their outgoing columns by (1 - strength)."""
+    """Select k input units by selectivity = rms(target contrast) / (rms(protected contrast) + 0.1 std(normal) +
+    floor), scale their outgoing columns by (1 - strength). The floor (0.1 x median denominator over units) keeps
+    near-silent units (e.g. dead ReLUs, whose ratio is 0/0) from ranking first."""
     a = np.sqrt((dK_target ** 2).mean(1))
     p = np.sqrt((dK_protect ** 2).mean(1)) if dK_protect.size else np.zeros_like(a)
-    score = a / (p + 0.1 * K_normal.std(1) + eps)
+    den = p + 0.1 * K_normal.std(1)
+    score = a / (den + 0.1 * np.median(den) + eps)
     units = np.argsort(-score)[:k]
     dW = np.zeros_like(W, dtype=np.float64)
     dW[:, units] = -strength * W[:, units]

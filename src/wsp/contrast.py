@@ -31,9 +31,10 @@ def phase_of(gt_sham, t, other):
 
 
 def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), horizon=30,
-          capture=("model.action_head",), attribution=True, stages=None, arms=None):
+          capture=("model.action_head",), attribution=True, stages=None, arms=None, D=D):
     """Returns a list of pair records with activations (tokens 0..horizon-1) and responses. Each record carries the
-    simulator stage at the query step; `stages` / `arms` restrict the query steps / intervened arms."""
+    simulator stage at the query step; `stages` / `arms` restrict the query steps / intervened arms.
+    D: platform module (duobench default; aloha) providing states_along / counterfactual_obs / to_batch."""
     T = len(exec_cmds)
     stage_at = lambda t: gt_sham[min(t, len(gt_sham) - 1)]["stage"]
     qs = [t for t in range(horizon, T - horizon, horizon) if stages is None or stage_at(t) in stages]

@@ -14,7 +14,7 @@ from . import agent, lab as LB
 
 S, I, N = {"type": "string"}, {"type": "integer"}, {"type": "number"}
 ARM, TASK = {"enum": ["left", "right"]}, {"enum": list(LB.TASKS)}
-SITE, TOK = {"enum": LB.SITES}, {"enum": list(LB.AL.TOKEN_GROUPS)}
+SITE, TOK = {"enum": LB.SITES}, {"enum": list(LB.AL.TOKEN_GROUPS) + ["top"]}   # DuoBench 3 cameras; ALOHA "top"
 SPECS = {
     "list_tasks": ("Admitted tasks: registered phases (simulator stages) with C1-C6 categories, attributes and "
                    "declared/verified status; admission evidence.", {}, []),

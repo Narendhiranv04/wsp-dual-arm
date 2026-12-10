@@ -103,7 +103,7 @@ TOKEN_GROUPS = {"latent": slice(0, 1), "state": slice(1, 2), "head": slice(2, 51
                 "right_wrist": slice(100, 149)}   # ACT encoder sequence: latent, state, 3 x 7x7 camera tokens (config order)
 
 
-def patch_layer(pol, A, meta, lagging_arm, layer, tokens=None):
+def patch_layer(pol, A, meta, lagging_arm, layer, tokens=None, groups=None):
     """Activation patching: run base tokens but replace `layer`'s output with its counterfactual output. Returns the
     fraction of the responding arm's contrast reproduced, per phase (1 = the layer mediates all of it).
     tokens: optional TOKEN_GROUPS name; only those sequence positions of an encoder-side output are patched."""
@@ -115,7 +115,7 @@ def patch_layer(pol, A, meta, lagging_arm, layer, tokens=None):
     C.replay(pol, A["cf_tok"][idx], A["pos"], batch=len(idx))
     h.remove()
     it = iter(keep)
-    sl = TOKEN_GROUPS[tokens] if tokens else slice(None)
+    sl = (groups or TOKEN_GROUPS)[tokens] if tokens else slice(None)
 
     def swap(m, a, o):
         cf, base = next(it), first(o)
