@@ -29,7 +29,9 @@ SPECS = {
                  {"task": TASK, "n": I}, ["task"]),
     "intervene": ("Physical intervention: hold one arm for duration_s from a trigger (start | stage:<k> | grasp:<arm> "
                   "| release:<arm>); the other arm's next-event delay (inheritance), stage delays, success.",
-                  {"task": TASK, "arm": ARM, "trigger": S, "duration_s": N, "n": I}, ["task", "arm"]),
+                  {"task": TASK, "arm": ARM, "trigger": S, "duration_s": N, "n": I, "executed_steps": {"type": "integer",
+                   "description": "executor diagnostic: actions executed per policy query (re-planning frequency / "
+                   "reaction latency test); default = the policy's own"}}, ["task", "arm"]),
     "necessity": ("Open-loop necessity replay: one arm delayed vs both delayed (control).",
                   {"task": TASK, "arm": ARM, "trigger": S, "duration_s": N, "n": I}, ["task", "arm"]),
     "make_pairs": ("Rendered counterfactual pairs on discovery seeds (all stages, both arms lagging 1-2 s): other-arm "
@@ -58,6 +60,10 @@ SPECS = {
     "ablate_subspace": ("Diagnostic activation intervention (not an edit): remove k protected-orthogonalised target "
                         "directions at a site; resulting ratios and drift.", {"layer": SITE, "arm": ARM, "k": I,
                         "strength": N, "tokens": TOK}, ["layer", "arm"]),
+    "editability": ("Selectivity headroom per compatible tensor for the locked target (discovery pairs): share of the "
+                    "target contrast's input energy outside the span of normal inputs (90%/99% energy). A linear edit "
+                    "of a tensor with little energy outside cannot change the target without moving normal outputs "
+                    "(drift). No edit is registered.", {"tensors": {"type": "array", "items": {"enum": LB.COMPAT}}}, []),
     "edit": ("Construct a persistent forward-only weight edit with one operator on one compatible tensor, fitted on "
              "calibration pairs; returns fit and held-out discovery ratios.", {"operator": {"enum": LB.OPERATORS},
              "tensor": {"enum": LB.COMPAT}, "strength": N, "k": I, "protect_tol": N, "ridge": N}, ["operator", "tensor"]),
@@ -81,7 +87,7 @@ ROLE_TOOLS = {
     "analyst": ["list_tasks", "inspect_policy", "inspect_tensor", "baseline"],
     "investigator": ["list_tasks", "baseline", "intervene", "necessity", "make_pairs", "patch", "subspace",
                      "phase_probe", "report_unsuitable", "declare_target"],
-    "programmer": ["inspect_tensor", "patch", "subspace", "phase_probe", "ablate_subspace", "edit", "allocate",
+    "programmer": ["inspect_tensor", "patch", "subspace", "phase_probe", "ablate_subspace", "editability", "edit", "allocate",
                    "compose", "list_candidates"],
     "evaluator": ["list_candidates", "evaluate"],
 }

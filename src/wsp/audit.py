@@ -34,23 +34,31 @@ def _keys(r):
     return {k: d.get(k) for k in ("target_ratio", "protected_ratio", "normal_drift_rms", "target_wait_ratio")}
 
 
-def sites(session, operator="emmet", strength=1.0):
+def separability(pol, A, meta, arm, tensor):
+    """Share of the target contrast's input energy outside the span of normal inputs (90/99% energy) at `tensor`:
+    the room a linear edit of this tensor has to change the target response without moving normal outputs."""
     from . import allocate as AL
+    it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
+    Kt = AL.layer_inputs(pol, A, it, "cf", tensor) - AL.layer_inputs(pol, A, it, "base", tensor)
+    Xb = AL.layer_inputs(pol, A, list(range(len(meta))), "base", tensor)
+    Xc = Xb - Xb.mean(1, keepdims=True)
+    U, s, _ = np.linalg.svd(Xc, full_matrices=False)
+    row = {}
+    for e in (0.9, 0.99):
+        p = int(np.searchsorted(np.cumsum(s ** 2) / (s ** 2).sum(), e) + 1)
+        R = Kt - U[:, :p] @ (U[:, :p].T @ Kt)
+        row[f"contrast_outside_normal_{int(e * 100)}"] = round(float(np.linalg.norm(R) ** 2 / max(np.linalg.norm(Kt) ** 2, 1e-300)), 4)
+    row["contrast_to_normal_scale"] = round(float(np.linalg.norm(Kt) / max(np.linalg.norm(Xc), 1e-300)), 4)
+    return row
+
+
+def sites(session, operator="emmet", strength=1.0):
     L, LB = _lab(session, "sites")
     T, pol = L.target, L._policy(L.target["task"])[0]
     meta, A = L._split("discovery")
-    it = [i for i, m in enumerate(meta) if m["lagging_arm"] == T["arm"] and m["phase"] == "approach"]
     out = {}
     for t in LB.COMPAT:
-        Kt = AL.layer_inputs(pol, A, it, "cf", t) - AL.layer_inputs(pol, A, it, "base", t)
-        Xb = AL.layer_inputs(pol, A, list(range(len(meta))), "base", t)
-        U, s, _ = np.linalg.svd(Xb - Xb.mean(1, keepdims=True), full_matrices=False)
-        row = {}
-        for e in (0.9, 0.99):
-            p = int(np.searchsorted(np.cumsum(s ** 2) / (s ** 2).sum(), e) + 1)
-            R = Kt - U[:, :p] @ (U[:, :p].T @ Kt)
-            row[f"contrast_outside_normal_{int(e * 100)}"] = round(float(np.linalg.norm(R) ** 2 / max(np.linalg.norm(Kt) ** 2, 1e-300)), 4)
-        row["contrast_to_normal_scale"] = round(float(np.linalg.norm(Kt) / max(np.linalg.norm(Xb - Xb.mean(1, keepdims=True)), 1e-300)), 4)
+        row = separability(pol, A, meta, T["arm"], t)
         r = L.edit(operator, t, strength=strength)
         row[f"{operator}_s{strength:g}"] = _keys(r) if "edit_id" in r else {"error": r.get("error")}
         out[t] = row

@@ -55,7 +55,7 @@ if KIND == "pi05":
 def _cached(fn):
     """Identical repeated probes return the earlier result without charging the probe budget."""
     def wrap(self, *a, **k):
-        key = (fn.__name__, a, tuple(sorted(k.items())))
+        key = json.dumps([fn.__name__, a, k], sort_keys=True, default=str)
         cache = self.__dict__.setdefault("_probe_cache", {})
         if key not in cache:
             out = fn(self, *a, **k)
@@ -217,22 +217,27 @@ class Lab:
                 "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
 
     @_cached
-    def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy=None):
+    def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy=None, executed_steps=None):
         """Hold one arm (joints + gripper frozen at its last command) for duration_s from the trigger; report the
-        other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham."""
+        other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham.
+        executed_steps: EXECUTOR diagnostic (not an edit): actions executed per policy query for sham and held run,
+        to test re-planning frequency / reaction latency as the cause of a coordination failure."""
         if (e := self._probe_ok(task)):
             return e
         D, HZ = self._plat(task), self._hz(task)
         pol, pre, post = self._policy(task, policy)
         hold, other, rows = int(float(duration_s) * HZ), OTHER[arm], []
+        hor = int(executed_steps) if executed_steps else self._horizon(task, policy)
+        if not 1 <= hor <= int(getattr(getattr(pol, "config", None), "chunk_size", None) or self._horizon(task, policy)):
+            return {"error": "executed_steps must be between 1 and the policy's chunk length"}
         for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"])):
-            sham = self._sham_run(task, s, policy)
+            sham = self._sham_run(task, s, policy) if not executed_steps else \
+                D.rollout(pol, pre, post, task, s, env=self._envr(task), horizon=hor)
             t0 = self._t0(sham, trigger)
             if t0 is None:
                 rows.append({"seed": s, "skipped": "trigger not reached in sham"})
                 continue
-            held = D.rollout(pol, pre, post, task, s, hold=(arm, t0, hold), env=self._envr(task),
-                             horizon=self._horizon(task, policy))
+            held = D.rollout(pol, pre, post, task, s, hold=(arm, t0, hold), env=self._envr(task), horizon=hor)
             es, eh = self._events(sham), self._events(held)
             nx = lambda e: next(((t, k) for t, k in e[other] if t >= t0), (None, None))
             (ts, ks), (th, kh) = nx(es), nx(eh)
@@ -244,6 +249,7 @@ class Lab:
                          "success_sham": sham["success"], "success_held": bool(held["success"])})
         ok = [r for r in rows if "skipped" not in r]
         return {"task": task, "held_arm": arm, "trigger": trigger, "hold_s": duration_s, "per_seed": rows,
+                "intervention_type": "diagnostic arm hold" + (f" + executor re-planning every {hor} steps" if executed_steps else ""),
                 "median_inheritance": _med([r["inheritance"] for r in ok]),
                 "success_sham": sum(r["success_sham"] for r in ok), "success_held": sum(r["success_held"] for r in ok)}
 
@@ -473,6 +479,18 @@ class Lab:
             acc.append(float(np.mean(np.sign(w @ (X[:, te] - mu)) == y[te])))
         return {"layer": layer, "tokens": tokens, "leave_one_seed_out_accuracy": _r(np.mean(acc), 3),
                 "chance": _r(max(np.mean(y > 0), np.mean(y < 0)), 3)}
+
+    @_cached
+    def editability(self, tensors=None):
+        """Per compatible tensor, on discovery pairs of the locked target: share of target-contrast input energy
+        outside the span of normal inputs (selectivity headroom of a linear edit). No edit is registered."""
+        from .audit import separability
+        if self.target is None:
+            return {"error": "declare_target first"}
+        tensors = [t for t in (tensors or COMPAT) if t in COMPAT]
+        meta, A = self._split("discovery")
+        pol = self._policy(self.target["task"])[0]
+        return {"split": "discovery", "tensors": {t: separability(pol, A, meta, self.target["arm"], t) for t in tensors}}
 
     def ablate_subspace(self, layer, arm, k=2, strength=1.0, tokens=None):
         """Diagnostic activation intervention (not an edit): remove k target-contrast directions, orthogonalised
