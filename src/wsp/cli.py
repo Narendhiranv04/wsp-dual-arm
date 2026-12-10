@@ -105,7 +105,7 @@ def main(argv=None):
     ag.add_argument("--port", type=int, default=8080)
     ag.add_argument("--prior", help="glob of earlier session logs for the lab notebook (protocol v5)")
     rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
-    rp.add_argument("what", choices=["compose-sweep", "closed", "assemble", "test"])
+    rp.add_argument("what", choices=["compose-sweep", "bidir", "closed", "assemble", "test"])
     rp.add_argument("--checkpoint", required=True)
     rp.add_argument("--out", required=True)
     rp.add_argument("--edited", help="edited checkpoint directory (assemble)")
@@ -125,6 +125,8 @@ def main(argv=None):
         from wsp import report
         if a.what == "compose-sweep":
             report.compose_sweep(a.checkpoint, a.out)
+        elif a.what == "bidir":
+            report.bidir_sweep(a.checkpoint, a.out)
         elif a.what == "test":
             report.test_rollouts(a.checkpoint, a.edited, range(*a.seeds), a.out)
         elif a.what == "closed":

@@ -159,3 +159,27 @@ def test_summary(pattern):
     succ = {k: {n: sum(get(by[n][s], k) for s in seeds) for n in by} for k in ("sham", "hold_left_0_60", "hold_right_0_60")}
     return {"n_seeds": len(seeds), "paired": {k: {kk: vv for kk, vv in v.items() if kk != "per_seed"} for k, v in pa.items()},
             "success": succ}
+
+
+def bidir_sweep(ck, out, strengths=(0.15, 0.2, 0.25, 0.3), caps=(0.05, 0.1), tol=0.05):
+    """Bidirectional composition (head + FFN for both lagging arms), so suppression in one direction cannot be
+    paid for by the other. Selection on discovery with both arms passing; validation once for the best config;
+    the selected config is closed-loop evaluated on validation seeds."""
+    c, rows = _case(ck, os.path.join(agentic.ROOT, "runs", "agent", "bidir")), []
+    with open(out, "a") as f:
+        for s, cap in itertools.product(strengths, caps):
+            eid = c.compose_edits([compose(c, s, tol, cap, "left"), compose(c, s, tol, cap, "right")])["edit_id"]
+            d = {a: c.offline(c.edits[eid]["tensors"], c.disc, a) for a in ("left", "right")}
+            r = {"strength": s, "cap": cap, "edit_id": eid, "disc": d, "disc_pass": all(_passes(v) for v in d.values())}
+            rows.append(r)
+            f.write(json.dumps(r) + "\n")
+            f.flush()
+        ok = sorted([r for r in rows if r["disc_pass"]],
+                    key=lambda r: max(v["approach"]["ratio"] for v in r["disc"].values()))
+        if ok:
+            v = c.evaluate_candidate(ok[0]["edit_id"], closed_loop=False)
+            f.write(json.dumps({"validation": v, "cfg": ok[0]}, default=str) + "\n")
+            f.flush()
+            if v["offline_accept"]:
+                f.write(json.dumps({"closed_loop": c.closed_loop(ok[0]["edit_id"])}, default=str) + "\n")
+    return rows
