@@ -11,6 +11,9 @@ For a joint policy `πθ(o, qL, qR, g; ξ) → (aL, aR)`, `ξ` denotes any sampl
 - **Spatial cooperation (third):** shared-object carrying needs compatible relative grasp transforms and stable object motion, not just correlated arm trajectories. Translation, orientation, support and contact can matter differently.
 - **Context switching:** independent reaching can precede a coupled phase; retaining this distinction in one frozen multitask checkpoint is central. Do not impose a permanent master/slave relationship or equal timing.
 
+### Coordination taxonomy (owner, 2026-12-10)
+Six operational categories, assigned per task **phase** and allowed to overlap: **C1** independent execution; **C2** event-dependent or sequential coordination; **C3** symmetric spatial cooperation; **C4** asymmetric cooperation; **C5** conflict-aware coordination; **C6** adaptive coordination (changing roles and coupling patterns). Temporal synchrony, event ordering, relative pose, force/load sharing, physical coupling, workspace interference and role assignment are physical coordination **attributes**, not categories. Force/load sharing is evaluated only where simulator measurements and physical modelling support it. Phase assignments live in `configs/tasks.yml` with status `declared` (task semantics) or `verified` (necessity probes).
+
 Physical independence and event necessity are hypotheses to establish from task mechanics, expert behavior and reachable interventions; not labels inferred from task names alone.
 
 ### What qualifies as emergence?

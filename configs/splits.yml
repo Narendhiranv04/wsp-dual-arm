@@ -5,3 +5,4 @@ discovery:   [100, 150]    # coordination probes, hypothesis formation, localiza
 calibration: [200, 250]    # contrast/protection activations used to compute edits
 validation:  [300, 350]    # development acceptance of candidate edits
 final_test:  [1000, 1100]  # sealed; evaluated once per locked edit
+final_test_v2: [2000, 2100]  # replaces final_test for carry_pot (1000-1049 opened 2026-12-10); sealed
