@@ -21,6 +21,10 @@ BACKENDS = {
                # thinking-mode sampling with a fixed seed (reproducible with one llama.cpp slot), bounded output
                "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "max_tokens": 8192},
                "no_think_retry": True},
+    # local GPT-OSS-120B (bartowski MXFP4_MOE GGUF, llama.cpp --jinja harmony template, all MoE experts in host RAM:
+    # 3.9 GB GPU, ~193 tok/s prompt, ~9 tok/s generation, tool-call test 10/10; measured 2026-12-10)
+    "gptoss": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "gpt-oss-120b-mxfp4", "key_env": None,
+               "sampling": {"max_tokens": 8192, "chat_template_kwargs": {"reasoning_effort": "medium"}}},
     "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
              "key_env": "GROQ_API_KEY"},
 }

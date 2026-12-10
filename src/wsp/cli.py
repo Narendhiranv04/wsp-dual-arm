@@ -98,7 +98,7 @@ def main(argv=None):
     du.add_argument("--delays", type=int, nargs="+", default=[30, 60], help="hold lengths in 30 Hz steps")
     du.add_argument("--capture", default="model.action_head")
     ag = sub.add_parser("agent", help="agent-driven WSP case (analyst, investigator, programmer, evaluator)")
-    ag.add_argument("--backend", choices=["groq", "llamacpp", "qwen14"], required=True)
+    ag.add_argument("--backend", choices=["groq", "llamacpp", "qwen14", "gptoss"], required=True)
     ag.add_argument("--task", required=True)
     ag.add_argument("--checkpoint", required=True)
     ag.add_argument("--out", required=True)
@@ -113,7 +113,7 @@ def main(argv=None):
     al.add_argument("--hold", nargs=3, action="append", default=[], metavar=("ARM", "TRIGGER", "SECONDS"),
                     help="e.g. --hold left stage:2 1.0 (repeatable)")
     g1 = sub.add_parser("g1", help="generic agentic WSP session (protocol G1): agents choose task, phase, sites, operators")
-    g1.add_argument("--backend", choices=["groq", "llamacpp", "qwen14"], required=True)
+    g1.add_argument("--backend", choices=["groq", "llamacpp", "qwen14", "gptoss"], required=True)
     g1.add_argument("--out", required=True)
     g1.add_argument("--port", type=int, default=8091)
     g1.add_argument("--rounds", type=int, help="refinement rounds (default: acceptance.yml budget)")
