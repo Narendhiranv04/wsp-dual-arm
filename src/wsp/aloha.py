@@ -77,6 +77,9 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
     own = env is None
     env = env or make_env(task)
     obs, _ = env.reset(seed=seed)
+    if pol is not None:   # per-episode policy RNG (pi0.5 samples flow-matching noise per query): original and edited
+        import torch      # runs of a seed then share the same noise sequence; ACT inference draws no random numbers
+        torch.manual_seed(int(seed))
     rec, chunk, last, start, stage, reward, qt = {"exec": [], "gt": []}, None, None, None, 0, 0.0, 0
     for t in range(max_steps):
         if replay is not None:

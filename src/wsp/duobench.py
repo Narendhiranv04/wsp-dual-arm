@@ -81,6 +81,9 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
     own = env is None
     env = env or make_env(task)
     obs, info = env.reset(seed=seed)
+    if pol is not None:   # per-episode policy RNG (pi0.5 samples flow-matching noise per query): original and edited
+        import torch      # runs of a seed then share the same noise sequence; ACT inference draws no random numbers
+        torch.manual_seed(int(seed))
     lay, dim = layout(obs)
     instr, shapes = info.get("instruction", ""), (image_shapes(pol) if pol is not None else {})
     rec = {"raw": [], "exec": [], "state": [], "gt": [], "chunks": []}
