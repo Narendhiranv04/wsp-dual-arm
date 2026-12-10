@@ -123,7 +123,7 @@ def run(backend, log_dir, port=8091, rounds=None):
         if "#" in step and role in ("programmer", "evaluator") and step != "investigator#lock":
             if any(e.get("evaluation", {}).get("accepted") for e in lab.edits.values()):
                 break
-            if "refine" not in (notes.get(last_eval) or "").lower():
+            if lab.budget["candidate_edits"] >= lim["candidate_edits"]:   # refine while budget remains (harness rule)
                 break
         if role == "programmer":
             first = "#" not in step

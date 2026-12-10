@@ -48,5 +48,13 @@ objectives:
     effect_min_relative: 0.25           # median paired change of the target behaviour metric, in the desired direction
     untargeted_increase_max: 0.10       # median paired change of the untargeted direction (absolute, fraction of hold)
     nominal_success_drop_max: 0.10
+    # protocol G1.2 (fixed 2026-12-10 from the unedited-policy noise floor, before any further closed loop): DuoBench
+    # rollouts are not reproducible (median inheritance of the SAME policy on the same 16 seeds ranged -0.05..0.55 over
+    # 5 runs). Per-seed outcomes are averaged over replicates; the paired-median effect must also be resolved.
+    replicates: {duobench: 3, aloha: 1}     # ALOHA rollouts are bit-identical
+    ci_level: 0.95                      # bootstrap (2000 resamples, fixed RNG) CI of the paired statistic must exclude 0
+    # strengthen objectives: inheritance is undefined when the unedited policy fails under the hold (ALOHA giver hold:
+    # 0/9), so the target metric is success with the delayed arm held (paired mean gain, absolute, over seeds)
+    held_success_gain_min: 0.25
   budgets: {candidate_edits: 10, first_round_edits: 4, edits_per_refine: 3, refine_rounds: 2,
             closed_loop_evaluations: 2, probes_per_session: 12, probe_seeds_max: 10, agent_calls_per_role: 14}
