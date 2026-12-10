@@ -131,3 +131,31 @@ def assemble(ck, edit_dir, val_jsonl, out):
            "mediation_approach": med}
     json.dump(man, open(f"{out}/manifest.json", "w"), indent=1, default=str)
     return man
+
+
+def test_rollouts(ck, edit_dir, seeds, out, hold=60):
+    """Sealed test split, run once for an accepted edit: original and edited policy, nominal and 2 s one-arm holds
+    from t = 0, same seeds. One jsonl row per (seed, policy)."""
+    from . import duobench as D, policy as P
+    P.deterministic()
+    pols = {"original": P.load(ck, "act"), "edited": P.load(edit_dir, "act")}
+    env = D.make_env(TASK)
+    with open(out, "a") as f:
+        for s in seeds:
+            for name, (p, a, b) in pols.items():
+                r = {"seed": s, "policy": name, "sham": D.summary(D.rollout(p, a, b, TASK, s, env=env)), "tests": {}}
+                for arm in D.ARMS:
+                    r["tests"][f"hold_{arm}_0_{hold}"] = D.summary(D.rollout(p, a, b, TASK, s, hold=(arm, 0, hold), env=env))
+                f.write(json.dumps(r, default=str) + "\n")
+                f.flush()
+
+
+def test_summary(pattern):
+    rows = agentic._jsonl(pattern)
+    by = {n: {r["seed"]: r for r in rows if r["policy"] == n} for n in ("original", "edited")}
+    seeds = sorted(set(by["original"]) & set(by["edited"]))
+    pa = paired({s: by["original"][s] for s in seeds}, {s: by["edited"][s] for s in seeds})
+    get = lambda x, k: x["sham"]["success"] if k == "sham" else x["tests"][k]["success"]
+    succ = {k: {n: sum(get(by[n][s], k) for s in seeds) for n in by} for k in ("sham", "hold_left_0_60", "hold_right_0_60")}
+    return {"n_seeds": len(seeds), "paired": {k: {kk: vv for kk, vv in v.items() if kk != "per_seed"} for k, v in pa.items()},
+            "success": succ}
