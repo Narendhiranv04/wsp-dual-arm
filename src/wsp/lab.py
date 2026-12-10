@@ -399,13 +399,13 @@ class Lab:
         layer = layer if layer.startswith("model.") else "model." + layer
         if layer not in SITES + COMPAT:
             raise ValueError(f"unknown site {layer}; sites: {SITES}")
-        if tokens is not None and (tokens not in self._groups() or not layer.startswith("model.encoder")):
-            raise ValueError(f"token groups {list(self._groups())} (this policy) apply to encoder sites only")
-        return layer
+        if tokens is not None and tokens not in self._groups():
+            raise ValueError(f"token groups of this policy: {list(self._groups())}")
+        return layer, (tokens if layer.startswith("model.encoder") else None)   # token groups: encoder sites only
 
     def patch(self, layer, arm, tokens=None, task=None, phases=None):
         self._task = task or self._task
-        layer = self._norm(layer, tokens)
+        layer, tokens = self._norm(layer, tokens)
         meta, A = self._split("discovery", task, phases)
         f = AL.patch_layer(self._policy(task or self.target["task"])[0], A, meta, arm, layer, tokens=tokens,
                           groups=self._groups(task))
@@ -435,7 +435,7 @@ class Lab:
         """Do the unnecessary (target-phase) and necessary (protected-phase) contrasts share feature directions at
         this site? Principal cosines, energy of the target contrast outside the protected / normal subspaces."""
         self._task = task or self._task
-        layer = self._norm(layer, tokens)
+        layer, tokens = self._norm(layer, tokens)
         meta, A = self._split("discovery", task, phases)
         it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
         ip = [i for i, m in enumerate(meta) if m["phase"] == "carry"]
@@ -463,7 +463,7 @@ class Lab:
         """Is the target-vs-protected phase linearly decodable from normal activations here (closed-form ridge
         discriminant, leave-one-seed-out)? Decodable phase context is a precondition for context-dependent edits."""
         self._task = task or self._task
-        layer = self._norm(layer, tokens)
+        layer, tokens = self._norm(layer, tokens)
         meta, A = self._split("discovery", task, phases)
         idx = list(range(len(meta)))
         X = self._site(layer, "base", idx, A, tokens)
@@ -496,7 +496,7 @@ class Lab:
         """Diagnostic activation intervention (not an edit): remove k target-contrast directions, orthogonalised
         against the protected contrast, from this module's output (all or one token group) and measure the target,
         untargeted and protected contrast ratios and normal drift on discovery pairs."""
-        layer = self._norm(layer, tokens)
+        layer, tokens = self._norm(layer, tokens)
         import torch
         meta, A = self._split("discovery")
         it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
@@ -807,7 +807,8 @@ class Lab:
         rec = P.save_edited(pol, ck, out_dir, {"edit_id": edit_id, "target": T, "operator": e["operator"],
                                                "where": e["where"], "params": e["params"], "tensors": list(e["tensors"])})
         del pol
-        pols = {"original": self._policy(T["task"]) if big else P.load(ck, self.kind), "edited": P.load(out_dir, self.kind)}
+        pols = {"original": self._policy(T["task"]) if big else P.load(ck, self.kind),   # pi0.5: verified fresh reload
+                "edited": PI.load_shared(out_dir, self._policy(T["task"])[0])[:3] if big else P.load(out_dir, self.kind)}
         trig = "start" if min(T["phases"]) == 0 else f"stage:{min(T['phases'])}"
         env = self._envr(T["task"])
         inv = self._invariance(ck, out_dir, pols, e, env, hor, hold)

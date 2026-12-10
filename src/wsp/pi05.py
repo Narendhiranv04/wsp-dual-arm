@@ -43,6 +43,30 @@ def load(path, device="cuda"):
     return pol, pre, post
 
 
+def load_shared(path, base, device="cuda"):
+    """Fresh reload of a saved (edited) checkpoint without a second GPU copy: every reloaded tensor that is bitwise
+    identical to `base`'s shares base's GPU storage, every other (edited) tensor gets its own. Returns (policy, pre,
+    post, names of the tensors that differ from base)."""
+    from lerobot.policies.factory import make_pre_post_processors
+    pol = load(path, device="cpu")[0]
+    bp, changed = dict(base.named_parameters()), []
+    with torch.no_grad():
+        for n, p in pol.named_parameters():
+            q = bp[n]
+            if p.dtype == q.dtype and p.shape == q.shape and torch.equal(p, q.detach().cpu()):
+                p.data = q.data
+            else:
+                p.data, _ = p.data.to(q.device), changed.append(n)
+        for m in pol.modules():
+            for k, b in m._buffers.items():
+                if b is not None:
+                    m._buffers[k] = b.to(device)
+    pol.config.device = device
+    pre, post = make_pre_post_processors(policy_cfg=pol.config, pretrained_path=path,
+                                         preprocessor_overrides={"device_processor": {"device": device}})
+    return pol.eval(), pre, post, changed
+
+
 def noise(pol, n, seed=0):
     c = pol.config
     g = torch.Generator().manual_seed(seed)
@@ -97,8 +121,9 @@ class Store:
         return b
 
 
-def _prefix(pol, store, ids, batch=8):
-    """Prefix KV cache per sample, computed exactly as sample_actions does (eager attention), kept on CPU."""
+def _prefix(pol, store, ids, batch=1):
+    """Prefix KV cache per sample, computed exactly as sample_actions does for one observation (batch 1, eager
+    attention), kept on CPU: identical to native inference and independent of which samples are replayed together."""
     from lerobot.policies.pi05.modeling_pi05 import make_att_2d_masks
     m, tk, mk = pol.model, *_keys()
     todo = [i for i in dict.fromkeys(int(i) for i in ids) if i not in store.kv]
@@ -121,7 +146,9 @@ def _prefix(pol, store, ids, batch=8):
 
 
 def replay(pol, ids, store, horizon=None, batch=16):
-    """Normalized action chunks [n, horizon, action_dim] from stored samples, fixed noise, native denoising."""
+    """Normalized action chunks [n, horizon, action_dim] from stored samples, fixed noise, native denoising.
+    Every denoising batch is padded to `batch` rows (repeating its last sample), so kernel choice and hence the
+    result for a sample never depend on how many samples are replayed (batch=1 reproduces native inference)."""
     from transformers import DynamicCache
     m, c = pol.model, pol.config
     dev, ids = next(pol.parameters()).device, [int(i) for i in np.asarray(ids).ravel()]
@@ -132,7 +159,8 @@ def replay(pol, ids, store, horizon=None, batch=16):
     dt = -1.0 / c.num_inference_steps
     with torch.inference_mode():
         for j in range(0, len(ids), batch):
-            b = ids[j:j + batch]
+            n_real = len(ids[j:j + batch])
+            b = ids[j:j + batch] + [ids[j:j + batch][-1]] * (batch - n_real)
             cache = DynamicCache()
             for li in range(len(store.kv[b[0]][0])):
                 cache.update(torch.cat([store.kv[i][0][li][0] for i in b]).to(dev),
@@ -141,7 +169,7 @@ def replay(pol, ids, store, horizon=None, batch=16):
             for s in range(c.num_inference_steps):
                 t = torch.tensor(1.0 + s * dt, dtype=torch.float32, device=dev).expand(len(b))
                 x = x + dt * m.denoise_step(prefix_pad_masks=pad, past_key_values=cache, x_t=x, timestep=t)
-            out.append(x[:, :horizon, :adim].double().cpu().numpy())
+            out.append(x[:n_real, :horizon, :adim].double().cpu().numpy())
     return np.concatenate(out)
 
 

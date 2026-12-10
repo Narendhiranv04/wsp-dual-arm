@@ -164,3 +164,38 @@ Sessions so far (Qwen3.8-27B): DuoBench spring_door stage 1 C4 (G1): 10 candidat
 | 10 | Dedicated C5/C6 experiments; repair is not emergence | pending (after the first accepted edit) |
 | 11 | Replicate-aware statistics, effect sizes, preservation, untouched final scenes, selection bias, session variability | partial (G1.2/G1.3; final-test confirmation; selection-bias accounting pending) |
 | 12 | No dynamics randomisation in the primary PoC; RoboTwin-Phys optional held-out robustness later | noted |
+
+### Framework audits (2026-12-10; discovery/calibration only, never used for acceptance; `python -m wsp.audit`)
+Target: ALOHA transfer_cube phase 2, C2 strengthen, delayed arm right (session `aloha_llamacpp_g12_v1`).
+- **Site audit (priority 5).** Share of target-contrast input energy outside the normal-input span (99% energy):
+  enc L0 value 0.040 (lowest active tensor), enc L1-3 linear2 0.20-0.23 (highest encoder), action head 0.20;
+  decoder self-attention value 0 (its input is identically zero: not editable). One fixed operator (EMMET, s=1) per
+  tensor: largest valid gain at enc L0 value (1.22, drift 0.109); linear2 tensors 1.06-1.15 at drift 0.03-0.05 (L3
+  reverses waiting, 0.90); action head 2.35 but protected 1.73 and waiting reversed (the E04 pattern).
+  Agent logs: both models saw state-token patching at L0 carry the largest share of the contrast (0.29, falling to 0
+  by L3; camera tokens carry 0.55-0.93), with equal protected shares. **Reading:** the convergence on L0 value
+  follows real causal evidence about where the lag enters and where a single edit moves the target most, but both
+  models lacked any selectivity measure (shared diagnostic blind spot, not independent confirmation). Remedy: the
+  `editability` tool.
+- **Method audit (priority 9).** Drift at target ratio 1.25 (first crossing along each method's parameter path):
+  EMMET at L0 value 0.195; protected contrast, MEMIT, AlphaEdit at L0 value never reach 1.25 at s <= 2 (AlphaEdit
+  1.245 at drift 0.23); allocation over the four value tensors never reaches it (1.046 at cap 0.4, drift 0.036);
+  **allocation over all twelve encoder tensors 0.046** (cap 0.1: 1.16/0.028; cap 0.2: 1.30/0.057, wait ratio 1.90,
+  protected 1.11). Response allocation improves the trade-off only when its tensor set includes selective tensors;
+  restricted to non-selective ones it is worse than a single EMMET edit at matched drift. Not given to agents.
+- **Token audit.** Qwen3.8-27B spends ~4.5k completion (thinking) tokens per call, about equal to its prompt;
+  GPT-OSS ~0.5k. Largest prompt per role <= 12k tokens (roles hold separate conversations), so history re-sending is
+  not the main cost. Tool-error rates 10-36% (Qwen), 13% (GPT-OSS); most are interface errors (token groups at
+  non-encoder sites, now ignored instead of refused). A greedy 19k-token runaway blocked the shared slot (fixed:
+  8192-token cap; truncated replies retried).
+
+### Diagnosis of rejected edits (priority: do not treat every rejection as an LLM failure)
+| Edits | Proximate failure | Attributed cause |
+|---|---|---|
+| ALOHA E02/E07 (27B), E01/E02 (GPT-OSS), L0 value edits | target short of 1.25 and/or drift > 0.05 | representation entanglement at the chosen tensor + missing diagnostic (no selectivity measure); not infeasible (all-encoder allocation reaches ~1.25 at drift 0.046 on discovery) |
+| ALOHA GPT-OSS E03 (allocation) | target 1.02 | framework bug: post-hoc norm-cap shrinking (fixed) |
+| ALOHA LEACE / rank-one / MEMIT candidates | target ~1.0 | inadequate operator for a strengthen objective (LEACE erases; rank-one/MEMIT weak under protection) - agent operator choice |
+| DuoBench spring_door E04 (MEMIT action head) | offline pass, closed loop rejected twice | incorrect target metric (magnitude, not waiting direction; wait ratio 0.97 -> G1.1) + simulator nondeterminism (same-policy statistic -0.05..0.55 -> G1.2); re-measurement under G1.3 running |
+| ALOHA head edits in `aloha_qwen27_v2` | protected co-amplified | representation entanglement at the action head (target and protected cosines ~1.0) |
+| Qwen3-14B session | never locked a target | agent reasoning / rule following (tried to suppress a C2 phase, then to relabel it C1; refused by the harness) |
+| Early sessions `qwen27_v1`, `aloha_qwen27_v1` | aborted | framework: lost investigator context, infeasible lock (fixed) |

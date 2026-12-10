@@ -3,6 +3,7 @@
     python -m wsp.audit sites  --session <dir> --out <json>   # is the agents' preferred tensor causally favoured?
     python -m wsp.audit methods --session <dir> --out <json>  # does response allocation improve the trade-off?
     python -m wsp.audit agents --session <dir> ...            # which evidence preceded each agent's tensor choice
+    python -m wsp.audit tokens --session <dir> ...            # token use per role, prompt growth, tool errors
 
 sites: for every compatible tensor, the share of target-contrast input energy outside the span of normal inputs
 (99% energy; the room a linear edit has to change the target without drift) and one fixed operator applied with
@@ -68,8 +69,9 @@ def sites(session, operator="emmet", strength=1.0):
 
 
 def _at_threshold(points, thr=1.25):
-    """Drift (and protected ratio) linearly interpolated where target_ratio crosses thr; None if never reached."""
-    pts = sorted((p["target_ratio"], p["normal_drift_rms"], p["protected_ratio"]) for p in points if p.get("target_ratio"))
+    """Drift (and protected ratio) linearly interpolated at the FIRST crossing of target_ratio = thr along the
+    method's own parameter path (strength or norm cap ascending, from the unedited point); None if never reached."""
+    pts = [(p["target_ratio"], p["normal_drift_rms"], p["protected_ratio"]) for p in points if p.get("target_ratio")]
     for (t0, d0, p0), (t1, d1, p1) in zip([(1.0, 0.0, 1.0)] + pts, pts):
         if t0 <= thr <= t1 and t1 > t0:
             w = (thr - t0) / (t1 - t0)
@@ -123,12 +125,40 @@ def agents(sessions):
     return out
 
 
+def tokens(sessions):
+    """Token use per session and role from the agent logs: calls, prompt/completion tokens, largest prompt, tool
+    calls, tool errors (invalid arguments / refused), truncated replies, and the share of prompt tokens re-sent."""
+    out = {}
+    for s in sessions:
+        for f in sorted(x for x in os.listdir(s) if x.startswith("session_")):
+            roles = {}
+            for l in open(os.path.join(s, f)):
+                r = json.loads(l)
+                d = roles.setdefault(r.get("role"), {"calls": 0, "prompt": 0, "completion": 0, "max_prompt": 0,
+                                                     "tool_calls": 0, "tool_errors": 0, "result_chars": 0})
+                if r.get("kind") == "assistant":
+                    u = r.get("usage") or {}
+                    d["calls"] += 1
+                    d["prompt"] += u.get("prompt_tokens", 0)
+                    d["completion"] += u.get("completion_tokens", 0)
+                    d["max_prompt"] = max(d["max_prompt"], u.get("prompt_tokens", 0))
+                    d["tool_calls"] += len((r.get("message") or {}).get("tool_calls") or [])
+                elif r.get("kind") == "tool":
+                    res = str(r.get("result"))
+                    d["result_chars"] += len(res)
+                    d["tool_errors"] += '"error"' in res[:40] or "'error'" in res[:40]
+            tot = {k: sum(v[k] for v in roles.values()) for k in ("calls", "prompt", "completion", "tool_calls", "tool_errors")}
+            out[f"{os.path.basename(s.rstrip('/'))}/{f}"] = {"roles": roles, "total": tot}
+    return out
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["sites", "methods", "agents"])
+    ap.add_argument("what", choices=["sites", "methods", "agents", "tokens"])
     ap.add_argument("--session", nargs="+", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    res = sites(a.session[0]) if a.what == "sites" else methods(a.session[0]) if a.what == "methods" else agents(a.session)
+    res = (sites(a.session[0]) if a.what == "sites" else methods(a.session[0]) if a.what == "methods"
+           else tokens(a.session) if a.what == "tokens" else agents(a.session))
     with open(a.out, "w") as f:
         json.dump(res, f, indent=1, default=str)
