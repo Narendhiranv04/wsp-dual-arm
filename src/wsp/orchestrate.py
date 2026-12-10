@@ -200,6 +200,7 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
         if step == "investigator#lock":   # same conversation: the investigator keeps its own evidence
             s = sessions["investigator"]
             s.budget["calls"], s.budget["tool_calls"] = s.used["calls"] + 4, s.used["tool_calls"] + 2
+            s.budget["tokens"] = s.used["prompt_tokens"] + s.used["completion_tokens"] + 100_000   # reserved for the lock
             text, used = s.run("You have not called declare_target. Decide now from your own evidence above (no new "
                                "probes needed): call declare_target once, then return the JSON.")
         else:

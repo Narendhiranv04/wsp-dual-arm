@@ -15,11 +15,12 @@ import urllib.request
 BACKENDS = {
     "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None,
                  # output cap only (decoding unchanged): a greedy 19k-token runaway held the single slot (2026-12-10)
-                 "sampling": {"max_tokens": 8192}},
+                 "sampling": {"max_tokens": 8192}, "no_think_retry": True},
     "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None,
                # greedy decoding loops in Qwen3 thinking mode (measured: 15k-token runaway); Qwen's recommended
                # thinking-mode sampling with a fixed seed (reproducible with one llama.cpp slot), bounded output
-               "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "max_tokens": 8192}},
+               "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "max_tokens": 8192},
+               "no_think_retry": True},
     "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
              "key_env": "GROQ_API_KEY"},
 }
@@ -78,6 +79,7 @@ class Session:
         self.backend, self.role, self.tools, self.log_path = backend, role, tools, log_path
         self.budget = {"calls": 20, "tool_calls": 40, "tokens": 200_000, **(budget or {})}
         self.used = {"calls": 0, "tool_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "rejected": 0}
+        self._no_think = False
         self.cfg = dict(BACKENDS.get(backend, {}))
         if self.cfg:
             self.cfg["url"] = self.cfg["url"].format(port=port)
@@ -130,6 +132,9 @@ class Session:
                 return None, self.used
             body = {"model": self.cfg["model"], "messages": self.messages, "tools": self._specs(),
                     "temperature": self.temperature, "seed": self.seed, **self.cfg.get("sampling", {})}
+            if self._no_think:   # the previous reply was truncated mid-reasoning: this turn must act, not re-reason
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+                self._no_think = False
             try:
                 resp = self._post(body)
             except RuntimeError as ex:      # provider rejected a malformed tool call: keep the text, stop the loop
@@ -161,8 +166,11 @@ class Session:
             calls = msg.get("tool_calls") or []
             if resp["choices"][0].get("finish_reason") == "length" and not calls:   # truncated: not a final answer
                 self.used["truncated"] = self.used.get("truncated", 0) + 1
+                tail = (msg.get("reasoning_content") or msg.get("content") or "")[-3000:]
+                self._no_think = bool(self.cfg.get("no_think_retry"))
                 self.messages.append({"role": "user", "content": "Your previous reply hit the output limit and was "
-                                      "discarded. Reason briefly, then call one tool or return the final JSON."})
+                                      "discarded. The end of your reasoning was:\n" + tail + "\nDo not re-derive it: "
+                                      "call one tool now or return the final JSON."})
                 continue
             self.messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
             if not calls:
