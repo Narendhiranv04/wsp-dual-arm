@@ -145,6 +145,10 @@ def state(lab):
                                                               "nominal_success_edited", "accept", "error") if k in cl}
         if v.get("from_session"):
             out["from_session"] = v["from_session"]
+        if v.get("prior_evaluation") and not ev:          # evaluated under an earlier protocol: not yet here
+            pe = v["prior_evaluation"]
+            out["prior_protocol_validation"] = {"protocol": pe.get("protocol"),
+                                                **{k: (pe.get("offline") or {}).get(k) for k in KEYS}}
         return out
     return {"target": lab.target and {k: lab.target[k] for k in ("task", "phases", "category", "objective", "arm")},
             "candidates": {k: cand(v) for k, v in lab.edits.items()}, "budget_used": lab.budget}

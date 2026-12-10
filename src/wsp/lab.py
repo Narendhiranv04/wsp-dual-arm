@@ -711,10 +711,13 @@ class Lab:
                     self.edits[r["edit_id"]] = {"tensors": ts, "operator": r["operator"], "where": r["where"],
                                                 "params": r.get("params") or {}, "discovery": r.get("heldout_discovery"),
                                                 "from_session": os.path.basename(sess)}
-            evals.update({x["edit_id"]: x for x in ledger if x["event"] == "evaluation"})   # latest wins
-        for eid, x in evals.items():
-            if eid in self.edits:
-                self.edits[eid]["evaluation"] = {k: v for k, v in x.items() if k not in ("event", "target")}
+            vs = sorted(glob.glob(os.path.join(sess, "verdict_*.json")))
+            proto = ((json.load(open(vs[-1]))["target"] or {}).get("criteria") or {}).get("protocol", "G1") if vs else "G1"
+            evals.update({x["edit_id"]: (proto, x) for x in ledger if x["event"] == "evaluation"})   # latest wins
+        for eid, (proto, x) in evals.items():
+            if eid in self.edits:                 # another protocol's verdict is context only: re-evaluated here
+                key = "evaluation" if proto == self.protocol else "prior_evaluation"
+                self.edits[eid][key] = {**{k: v for k, v in x.items() if k not in ("event", "target")}, "protocol": proto}
         os.makedirs(os.path.join(self.log_dir, "edits"), exist_ok=True)
         for eid, e in self.edits.items():          # exact deltas under their original ids, for later resumes/videos
             np.savez_compressed(os.path.join(self.log_dir, "edits", f"{eid}.npz"),
