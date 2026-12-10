@@ -55,3 +55,14 @@ def test_orchestrator_enforces_evaluation(monkeypatch, tmp_path):
     assert v["notes"]["analyst"].startswith("[orchestrator digest")
     assert set(O.SPECS) == set(sum(O.ROLE_TOOLS.values(), []))
     assert "edit" not in O.ROLE_TOOLS["evaluator"] and "declare_target" not in O.ROLE_TOOLS["programmer"]
+
+
+def test_unsuitable_locked_target_detected():
+    from wsp import orchestrate as O
+
+    class L:
+        target = {"task": "t", "phases": [2]}
+        records = [{"event": "unsuitable_for_editing", "task": "t", "phases": [2]}]
+    assert O._unsuitable(L)
+    L.records = [{"event": "unsuitable_for_editing", "task": "t", "phases": [3]}]
+    assert not O._unsuitable(L)

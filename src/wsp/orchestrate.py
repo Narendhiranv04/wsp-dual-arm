@@ -131,6 +131,13 @@ def brief(protocol):
                         executor=ex)
 
 
+def _unsuitable(lab):
+    """The locked target's task and phases were reported unsuitable for weight editing in this session."""
+    T = lab.target or {}
+    return any(r.get("event") == "unsuitable_for_editing" and r.get("task") == T.get("task")
+               and set(r.get("phases") or []) & set(T.get("phases") or []) for r in lab.records)
+
+
 def tools_for(lab, role):
     return {n: {"description": SPECS[n][0], "schema": {"type": "object", "properties": SPECS[n][1], "required": SPECS[n][2]},
                 "fn": getattr(lab, n)} for n in ROLE_TOOLS[role]}
@@ -188,6 +195,10 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
             continue
         if role == "programmer" and lab.target is None:
             notes["orchestrator"] = "no target declared; session ends without edits"
+            break
+        if role == "programmer" and _unsuitable(lab):
+            notes["orchestrator"] = ("the investigator reported the locked target unsuitable for weight editing; "
+                                     "session ends without edits")
             break
         if ("#" in step or resume) and role in ("programmer", "evaluator") and step != "investigator#lock":
             if any(e.get("evaluation", {}).get("accepted") for e in lab.edits.values()):
