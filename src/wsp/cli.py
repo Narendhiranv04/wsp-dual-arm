@@ -104,6 +104,14 @@ def main(argv=None):
     ag.add_argument("--out", required=True)
     ag.add_argument("--port", type=int, default=8080)
     ag.add_argument("--prior", help="glob of earlier session logs for the lab notebook (protocol v5)")
+    al = sub.add_parser("aloha", help="Gym-ALOHA pretrained ACT: baseline and paired one-arm hold probes")
+    al.add_argument("--task", required=True, choices=["transfer_cube", "insertion"])
+    al.add_argument("--checkpoint", required=True)
+    al.add_argument("--seeds", type=int, nargs=2, required=True)
+    al.add_argument("--out", required=True)
+    al.add_argument("--horizon", type=int, default=100)
+    al.add_argument("--hold", nargs=3, action="append", default=[], metavar=("ARM", "TRIGGER", "SECONDS"),
+                    help="e.g. --hold left stage:2 1.0 (repeatable)")
     g1 = sub.add_parser("g1", help="generic agentic WSP session (protocol G1): agents choose task, phase, sites, operators")
     g1.add_argument("--backend", choices=["groq", "llamacpp", "qwen14"], required=True)
     g1.add_argument("--out", required=True)
@@ -126,6 +134,9 @@ def main(argv=None):
         from wsp import agentic
         notes, usage, _ = agentic.run_case(a.backend, a.task, a.checkpoint, a.out, a.port, a.prior)
         print(json.dumps({"usage": usage, "evaluator": notes.get("evaluator")}, indent=1, default=str))
+    elif a.cmd == "aloha":
+        from wsp import aloha
+        aloha.main(a.task, a.checkpoint, a.seeds, a.out, a.horizon, [(x, t, float(d)) for x, t, d in a.hold])
     elif a.cmd == "g1":
         from wsp import orchestrate
         v = orchestrate.run(a.backend, a.out, a.port, a.rounds)
