@@ -98,8 +98,9 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
                                                    else stage >= int(hold[1].split(":")[1])):
             start = t
         if hold is not None and start is not None and last is not None and t < start + hold[2]:
-            js, gi = LAYOUT[hold[0]]
-            ex[js], ex[gi] = last[js], last[gi]
+            for a in (ARMS if hold[0] == "both" else (hold[0],)):   # "both": physical oracle (partner waits exactly)
+                js, gi = LAYOUT[a]
+                ex[js], ex[gi] = last[js], last[gi]
         rec["gt"].append(ground_truth(env, reward))
         if video is not None:
             rec.setdefault("frames", []).append(np.asarray(obs["pixels"]["top"])[::2, ::2].copy())

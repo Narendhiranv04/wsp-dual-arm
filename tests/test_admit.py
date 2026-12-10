@@ -1,0 +1,66 @@
+"""G3 admission statistics and the analytical feasibility probe on synthetic keys with known answers."""
+import json
+
+import numpy as np
+
+from wsp import admit as AD, lab as LB
+
+
+def test_boot_is_per_scene_and_wilson_brackets():
+    b = LB.boot([0.2, 0.3, 0.25, None])
+    assert b["n_scenes"] == 3 and b["ci95"][0] <= b["mean"] <= b["ci95"][1]
+    lo, hi = AD.wilson(20, 50)
+    assert lo < 0.4 < hi and AD.wilson(0, 0) == [None, None]
+
+
+def test_scene_wait_pools_pairs_within_a_scene_and_ignores_generic_slowdown():
+    rows = [0, 1, 2]                                    # other arm: 2 joints + gripper
+    path = lambda adv: np.array([[0.0, 0.0, 0.0], [adv, 0.0, 0.0]])
+    meta = [{"seed": 1, "other_rows": rows}, {"seed": 1, "other_rows": rows}, {"seed": 2, "other_rows": rows}]
+    b = [path(1.0), path(1.0), path(2.0)]
+    c = [path(0.5), path(0.9), path(2.0)]               # scene 1 withholds (0.5 + 0.1) / 2 = 0.3; scene 2 nothing
+    w = LB.scene_wait(meta, b, c, [0, 1, 2], b)
+    assert abs(w[1] - 0.3) < 1e-9 and abs(w[2]) < 1e-9
+    slow = [0.5 * x for x in b]                         # both runs slowed equally: zero waiting vs the original base
+    w2 = LB.scene_wait(meta, slow, [0.5 * x for x in b], [0, 1, 2], b)
+    assert all(abs(v) < 1e-9 for v in w2.values())
+
+
+def _keys(rng, d, target_dir, n=60):
+    P = np.linalg.qr(rng.standard_normal((d, d)))[0]
+    prot = P[:, 1:4] @ rng.standard_normal((3, n))
+    norm = P[:, 1:6] @ rng.standard_normal((5, n))
+    tgt = (P[:, :1] if target_dir == "free" else P[:, 1:2]) @ rng.standard_normal((1, n))
+    return tgt, prot, norm
+
+
+def test_feasibility_separable_vs_entangled():
+    rng, d = np.random.default_rng(0), 12
+    W, rows = rng.standard_normal((5, d)), np.arange(5)
+    for kind, reach in (("free", 0.95), ("shared", 0.05)):
+        r = np.random.default_rng(1)
+        cal, dis = _keys(r, d, kind), _keys(np.random.default_rng(1), d, kind)
+        cal = tuple(x + 0 for x in cal)
+        _, f = AD.tensor_feasibility(W, rows, cal, dis)
+        if kind == "free":                              # target direction outside protected/normal span: reachable
+            assert f["heldout_share_reached"] > reach and f["heldout_leakage_protected"] < 1e-6
+        else:                                           # target direction inside the protected span: infeasible
+            assert f["heldout_share_reached"] < reach and f["target_energy_outside_protected_normal"] < 0.05
+
+
+def test_verdict_requires_every_check(tmp_path):
+    ci = lambda m, lo: {"mean": m, "ci95": [lo, m + 0.1], "n_scenes": 20}
+    files = {"competence": {"probe": "competence", "rate": 0.8},
+             "coordination": {"probe": "coordination", "scenes": 20, "failure_gap": ci(0.5, 0.3), "oracle_recovery": ci(0.4, 0.2)},
+             "feasibility": {"probe": "feasibility", "tensors": {"t": {"heldout_share_reached": 0.7, "heldout_leakage_protected": 0.01,
+                                                                       "heldout_leakage_normal": 0.02}}}}
+    paths = []
+    for k, v in files.items():
+        p = tmp_path / f"{k}.json"
+        p.write_text(json.dumps(v))
+        paths.append(str(p))
+    assert AD.verdict(paths)["admitted"]
+    files["coordination"]["oracle_recovery"] = ci(0.3, -0.05)   # oracle CI includes 0: not admitted
+    (tmp_path / "coordination.json").write_text(json.dumps(files["coordination"]))
+    v = AD.verdict(paths)
+    assert not v["admitted"] and not v["checks"]["physical_oracle"]

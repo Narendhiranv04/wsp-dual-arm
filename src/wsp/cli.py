@@ -118,7 +118,7 @@ def main(argv=None):
     g1.add_argument("--port", type=int, default=8091)
     g1.add_argument("--rounds", type=int, help="refinement rounds (default: acceptance.yml budget)")
     g1.add_argument("--resume", help="previous session dir: inherit its locked target and candidates")
-    g1.add_argument("--protocol", default="G1", help="acceptance protocol (configs/acceptance.yml): G1 | G2 | G2.1 (G2 + replan-on-release hold executor)")
+    g1.add_argument("--protocol", default="G1", help="acceptance protocol (configs/acceptance.yml): G1 | G2 | G2.1 (G2 + replan-on-release hold executor) | G3 (G2.1 + admitted targets only, per-scene signed absolute screen)")
     rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
     rp.add_argument("what", choices=["compose-sweep", "bidir", "closed", "assemble", "test", "tokens"])
     rp.add_argument("--checkpoint", required=True)

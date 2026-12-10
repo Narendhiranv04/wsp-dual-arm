@@ -116,8 +116,9 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
                                                    else rec["gt"] and stage >= int(hold[1].split(":")[1])):
             start = t
         if hold is not None and last is not None and start is not None and t < start + hold[2]:
-            js, gi = lay[hold[0]]
-            ex[js], ex[gi] = last[js], last[gi]
+            for a in (ARMS if hold[0] == "both" else (hold[0],)):   # "both": physical oracle (partner waits exactly)
+                js, gi = lay[a]
+                ex[js], ex[gi] = last[js], last[gi]
         rec["raw"].append(raw)
         rec["exec"].append(ex)
         rec["state"].append(flat_state(obs))

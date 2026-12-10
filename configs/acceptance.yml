@@ -88,3 +88,25 @@ protocols:
   G2.1:
     <<: *g2
     hold_executor: replan_on_release
+  # G3 (owner directive 2026-12-11; fixed before any G3 measurement). G2.1 executor and closed loop UNCHANGED (the closed
+  # loop decides; no threshold relaxed). Added: (1) target ADMISSION before any agent session (src/wsp/admit.py; only
+  # admitted targets can be locked); (2) every statistic per independent SCENE (seed), CI by bootstrap over scenes;
+  # (3) strengthen screens a SIGNED ABSOLUTE gain instead of a ratio (ratios are undefined near zero / wrong sign):
+  # normalised waiting = share of the other arm's planned joint motion withheld when the partner lags (lab.scene_wait;
+  # 0 = ignores the partner, 1 = stops); the edit must add >= 0.10 of planned motion withheld, scene-mean, 95% CI > 0.
+  G3:
+    <<: *g2
+    hold_executor: replan_on_release
+    strengthen: {signed_absolute: true, wait_gain_min: 0.10, min_scenes: 6, protected_ratio_range: [0.80, 1.25],
+                 normal_drift_rms_max: 0.06}
+    scenes: {discovery: 8, calibration: 12, validation: 12}   # successful scenes whose pairs are built per split
+    min_target_scenes: 6                                      # scenes contributing target pairs, every split
+    admission:
+      nominal_success_min: 0.40       # screening seeds 0-49, nominal (unheld) success rate
+      coordination_scenes: 30         # discovery seeds probed; scenes = those whose nominal run succeeds
+      replicates: {duobench: 3, aloha: 1}
+      min_scenes: 10                  # competent discovery scenes in the coordination probe
+      failure_gap_min: 0.20           # matched sham minus one-arm-held success, scene mean, 95% CI lower bound > 0
+      oracle_recovery_min: 0.20       # both-arms-held (partner waits exactly) minus one-arm-held, scene mean, CI > 0
+      feasible_share_min: 0.50        # some editable tensor: the calibration-fitted minimal-norm protected-null edit
+      leakage_max: 0.05               # reaches >= 50% of the desired change on held-out discovery keys, leaking <= 5%

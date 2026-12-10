@@ -85,6 +85,28 @@ def _med(v):
     return _r(np.median(v)) if v else None
 
 
+def boot(x, n=2000, seed=0):
+    """Mean and 95% bootstrap CI over SCENES (one value per scene/seed; fixed RNG)."""
+    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], float)
+    if not len(x):
+        return {"mean": None, "ci95": [None, None], "n_scenes": 0}
+    m = x[np.random.default_rng(seed).integers(0, len(x), (n, len(x)))].mean(1)
+    return {"mean": _r(x.mean()), "ci95": [_r(np.percentile(m, 2.5)), _r(np.percentile(m, 97.5))], "n_scenes": len(x)}
+
+
+def scene_wait(meta, b, c, it, b_ref):
+    """Normalised waiting per scene (G3): over a scene's target pairs, the other arm's planned joint-path advance in
+    the base minus the counterfactual, summed, divided by its summed advance in the ORIGINAL base `b_ref` (so a
+    generic slow-down of both runs is not waiting). 1 = the partner's lag stops all planned motion. {seed: value}"""
+    adv = lambda x, r: float(np.linalg.norm(x[-1, r] - x[0, r]))
+    num, den = {}, {}
+    for i in it:
+        r, s = meta[i]["other_rows"][:-1], meta[i]["seed"]
+        num[s] = num.get(s, 0.0) + adv(b[i], r) - adv(c[i], r)
+        den[s] = den.get(s, 0.0) + adv(b_ref[i], r)
+    return {s: num[s] / den[s] for s in num if den[s] > 1e-9}
+
+
 class Lab:
     def __init__(self, log_dir, protocol="G1"):
         if protocol not in PROTOCOLS:
@@ -392,29 +414,40 @@ class Lab:
             return {"error": f"objective must match the category: {ALLOWED}"}
         if arm not in OTHER:
             return {"error": "arm: left | right (the intervened arm)"}
+        proto = PROTOCOLS[self.protocol]
+        if proto.get("admission"):        # G3: only targets admitted before the session (src/wsp/admit.py)
+            adm = (TASKS[task].get("g3_admitted") or {}).get(self.kind) or []
+            if not any(a["arm"] == arm and sorted(a["phases"]) == sorted(phases) for a in adm):
+                return {"error": f"protocol {self.protocol} accepts only admitted targets; admitted for {task}/{self.kind}: {adm}"}
         self.target = {"task": task, "phases": phases, "category": category, "objective": objective, "arm": arm,
                        "protected_phases": [p for p in reg if p not in phases], "rationale": rationale,
                        "cause": cause if cause in CAUSES else None,
                        "criteria": criteria(self.protocol, objective),
                        "phase_status": {p: reg[p]["status"] for p in phases}}
         target, self.target = self.target, None          # locked only if every split can measure the target
-        counts = {}
-        for split, n in (("discovery", 4), ("calibration", 6), ("validation", 6)):
+        counts, scenes = {}, {"discovery": 4, "calibration": 6, "validation": 6, **proto.get("scenes", {})}
+        for split, n in scenes.items():   # n = successful scenes (seeds) whose pairs are built
             meta, A = self.pairs.get((task, split)) or self._build(task, split, n)
             self.pairs[(task, split)] = (meta, A)
-            counts[split] = {"target": sum(m["lagging_arm"] == arm and m["stage"] in phases for m in meta),
-                             "protected": sum(m["stage"] not in phases for m in meta),
+            tgt = [m for m in meta if m["lagging_arm"] == arm and m["stage"] in phases]
+            counts[split] = {"target": len(tgt), "protected": sum(m["stage"] not in phases for m in meta),
+                             "scenes": len({m.get("seed") for m in meta}), "target_scenes": len({m.get("seed") for m in tgt}),
                              "by_delayed_arm_and_stage": dict(sorted(Counter(f'{m["lagging_arm"]}@{m["stage"]}' for m in meta).items()))}
-        short = [s for s, c in counts.items() if c["target"] < MIN_PAIRS or c["protected"] < MIN_PAIRS]
+        short = [s for s, c in counts.items() if c["target"] < MIN_PAIRS or c["protected"] < MIN_PAIRS
+                 or c["target_scenes"] < proto.get("min_target_scenes", 0)]
         if short:
-            return {"error": f"not locked: fewer than {MIN_PAIRS} target or protected pairs in {short} for delayed arm "
+            return {"error": f"not locked: fewer than {MIN_PAIRS} target or protected pairs (or fewer than "
+                             f"{proto.get('min_target_scenes', 0)} scenes with target pairs) in {short} for delayed arm "
                              f"{arm} at phases {phases}; choose phases/arm where pairs exist", "pair_counts": counts}
         self.target, self._ref = target, {}
         out = {"locked": self.target, "pair_counts": counts}
         if objective == "strengthen":   # sign of the learned response before any edit (discovery pairs, no edit applied)
-            w0 = self._offline({}, "discovery")["target_wait_original"]
-            out["target_wait_original_discovery"] = w0
-            if w0 is not None and w0 <= self.target["criteria"].get("wait_original_min", 0.0):
+            off = self._offline({}, "discovery")
+            w0 = off["target_wait_original"]
+            out["target_wait_original_discovery"], out["scene_wait_original_discovery"] = w0, off.get("scene_wait_original")
+            if self.target["criteria"].get("signed_absolute"):
+                pass                    # G3: signed absolute gain, so a weak or wrong-sign response can still be redirected
+            elif w0 is not None and w0 <= self.target["criteria"].get("wait_original_min", 0.0):
                 out["warning"] = ("the original response of the other arm to this delay does not wait (target_wait_original "
                                   f"{w0} <= {self.target['criteria'].get('wait_original_min', 0.0)}): amplifying it amplifies "
                                   "the failure and no strengthen edit can pass the waiting criterion. The missing behaviour is "
@@ -805,14 +838,21 @@ class Lab:
                                   for i in it])) if it else None
         it = sel(T["arm"], "approach")
         w0, w1 = wait(b0, c0, it), wait(b1, c1, it)
+        s0, s1 = scene_wait(meta, b0, c0, it, b0), scene_wait(meta, b1, c1, it, b0)
         return {"target_ratio": ratio(it), "untargeted_direction_ratio": ratio(sel(OTHER[T["arm"]], "approach")),
                 "protected_ratio": ratio(sel(None, "carry")), "normal_drift_rms": _r(np.sqrt(np.mean((b1 - b0) ** 2))),
                 "target_wait_original": _r(w0), "target_wait_edited": _r(w1),
-                "target_wait_ratio": _r(w1 / w0) if w0 not in (None, 0.0) else None}
+                "target_wait_ratio": _r(w1 / w0) if w0 not in (None, 0.0) else None,
+                "scene_wait_original": boot(list(s0.values())),          # G3: per scene, CI over scenes
+                "scene_wait_gain": boot([s1[s] - s0[s] for s in s0 if s in s1])}
 
     def _offline_pass(self, off):
         c, ok = self.target["criteria"], {}
-        if self.target["objective"] == "suppress":
+        if c.get("signed_absolute"):       # G3 strengthen: signed absolute per-scene gain, no multiplicative ratio
+            g = off["scene_wait_gain"]
+            ok["target"] = bool(g["mean"] is not None and g["mean"] >= c["wait_gain_min"] and g["ci95"][0] > 0
+                                and g["n_scenes"] >= c.get("min_scenes", 1))
+        elif self.target["objective"] == "suppress":
             ok["target"] = off["target_ratio"] is not None and off["target_ratio"] <= c["target_ratio_max"]
             ok["untargeted"] = off["untargeted_direction_ratio"] is None or off["untargeted_direction_ratio"] <= c["untargeted_direction_ratio_max"]
         else:

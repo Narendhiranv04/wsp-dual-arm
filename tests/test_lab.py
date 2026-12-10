@@ -88,3 +88,22 @@ def test_hold_executor_matched_sham(tmp_path):
     fair = LB.Lab(str(tmp_path / "b"), protocol="G2.1")
     held, sham = fair._held(D, (None, None, None), "t", 1, ("right", 40, 100), None, 100, "nominal")
     assert held["replanned_at"] == 140 and sham["replan_at"] == 140 and "hold" not in sham
+
+
+def test_g3_admission_gate_and_signed_absolute_screen(tmp_path):
+    L = LB.Lab(str(tmp_path), protocol="G3")
+    meta = [{"lagging_arm": a, "stage": s, "seed": i} for a in ("left", "right") for s in (0, 2) for i in range(10)]
+    for split in ("discovery", "calibration", "validation"):
+        L.pairs[("carry_pot", split)] = (meta, None)
+    LB.TASKS["carry_pot"].pop("g3_admitted", None)
+    assert "admitted" in L.declare_target("carry_pot", [2], "C3", "strengthen", "left")["error"]
+    LB.TASKS["carry_pot"]["g3_admitted"] = {"act": [{"arm": "left", "phases": [2]}]}
+    L._offline = lambda tensors, split: {"target_wait_original": -0.2, "scene_wait_original": None}
+    r = L.declare_target("carry_pot", [2], "C3", "strengthen", "left")
+    assert r["locked"]["criteria"]["signed_absolute"] and "warning" not in r     # wrong sign may be redirected
+    g = lambda m, lo, n=8: {"protected_ratio": 1.0, "normal_drift_rms": 0.01, "target_ratio": 0.5,
+                            "scene_wait_gain": {"mean": m, "ci95": [lo, m + 0.1], "n_scenes": n}}
+    assert all(L._offline_pass(g(0.15, 0.05)).values())
+    assert not L._offline_pass(g(0.15, -0.01))["target"] and not L._offline_pass(g(0.08, 0.02))["target"]
+    assert not L._offline_pass(g(0.15, 0.05, n=3))["target"]
+    LB.TASKS["carry_pot"].pop("g3_admitted")
