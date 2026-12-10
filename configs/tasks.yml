@@ -44,3 +44,22 @@ duobench:
       3: {name: place_and_retract, categories: [C1], attributes: [], status: declared}
     policies: {act: RobotControlStack__duobench-act-sim-transfer_cube@e3ffeef1cfa535fd3107444adb9e91d94bf04e14}
     admission: {act: "diagnostic only: 3/60 (seeds 100-159; published 10.0%); 44/60 never reach stage 1 - the giver grasps (sim is_grasped, median 3.6 s) but the cube never rises 1.2 cm (upstream lift check), a single-arm capability failure; the receiver still grasps (median 8.8 s) and the giver opens 0.3-0.6 s after it in 57/59, so release-after-receiver-contact (C2) is testable by intervention, success-based edit evaluation is not"}
+aloha:   # Gym-ALOHA (dual 6-DoF ViperX, MuJoCo); stages = dense reward levels (src/wsp/aloha.py), 50 Hz
+  transfer_cube:
+    phases:
+      1: {name: giver_touches_cube, categories: [C1], attributes: [], status: declared}
+      2: {name: giver_lifts, categories: [C2], attributes: [event_ordering, relative_pose], status: declared}
+      3: {name: receiver_contacts_while_held, categories: [C2, C4], attributes: [event_ordering, relative_pose, role_assignment], status: verified}
+    policies: {act: lerobot__act_aloha_sim_transfer_cube_human@27aff44aa5fdde6442ecfbb38cfa41d6a8edbd4f}
+    admission: {act: "41/50 (seeds 100-149, native 100-step chunks; published 83% over 500); paired holds: giver (right) held 1 s after lift -> 6/41 success (receiver does not wait; also 6/40 with 25-step chunks, so not an open-loop artefact); receiver held 1 s -> 36/41 (32/40 at 25-step chunks)"}
+  insertion:
+    phases:
+      1: {name: both_touch, categories: [C1], attributes: [], status: declared}
+      2: {name: both_grasp, categories: [C1], attributes: [], status: declared}
+      3: {name: peg_touches_socket, categories: [C3, C4], attributes: [relative_pose, physical_coupling], status: declared}
+    policies: {act: lerobot__act_aloha_sim_insertion_human@e133f1d5f02dac41ee9611fe089b46948aabb23f}
+    admission: {act: "13/50 (seeds 100-149); the checkpoint's eval_info.json duplicates the transfer_cube file, so no published insertion rate is used; 1 s holds at start or stage 2 change success little except right-held at stage 2 (0/13)"}
+robotwin:   # RoboTwin 2.0 (SAPIEN, aloha_agilex, joint control); native closed loop via the XPolicyLab websocket server
+  lift_pot:
+    policies: {pi05: "RoboTwin2.0_pi05_aloha@3dc3b798668feb99ac61cc9086d84cbcc3d79186 (cotrain, step 29999; config pi05_base_aloha_full_sim_* inferred, see src/wsp/robotwin_pi05.py)"}
+    admission: {pi05: "native smoke 3/3 (demo_clean, seen instructions); full admission pending"}
