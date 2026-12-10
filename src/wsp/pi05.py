@@ -266,3 +266,46 @@ def describe(pol, platform, hz, groups=None):
             "editability": "action-expert projections and action_out_proj only (downstream of the prefix, exact "
                            "replay from the cached prefix); vision tower and PaliGemma layers are not editable",
             "token_groups": None, "dtype": str(next(pol.parameters()).dtype)}
+
+
+def convert_openpi(src, out_dir, like, cameras, state_dim, action_dim):
+    """openpi PyTorch pi0.5 weights (converted from JAX by openpi's own examples/convert_jax_model_to_pytorch.py) ->
+    LeRobot c8ce413d checkpoint. LeRobot (with transformers 5.5) scales the whole prefix by sqrt(width) relative to
+    openpi (image tokens x sqrt(d); token embeddings scaled by the Gemma embedding and again by LeRobot), so the
+    image projector and the tied token embedding are divided by sqrt(width) in fp32: a fixed format conversion,
+    verified against openpi JAX on identical inputs. Nothing trains. `like`: a LeRobot pi0.5 config.json."""
+    import json
+    import math
+    import os
+    from safetensors.torch import load_file, save_file
+    os.makedirs(out_dir, exist_ok=True)
+    cfg = json.load(open(like))
+    img = {"type": "VISUAL", "shape": [3, *cfg["image_resolution"]]}
+    cfg["input_features"] = {**{f"observation.images.{c}": img for c in cameras},
+                             "observation.state": {"type": "STATE", "shape": [int(state_dim)]}}
+    cfg["output_features"] = {"action": {"type": "ACTION", "shape": [int(action_dim)]}}
+    cfg.pop("action_feature_names", None)
+    json.dump(cfg, open(os.path.join(out_dir, "config.json"), "w"), indent=1)
+    sd, done = load_file(src), []
+    s = math.sqrt(cfg.get("paligemma_width", 2048))
+    for k in list(sd):
+        if k.startswith("paligemma_with_expert.paligemma.") and ("multi_modal_projector.linear" in k
+                                                                 or k.endswith("paligemma.lm_head.weight")):
+            sd[k], _ = (sd[k].float() / s).contiguous(), done.append(k)
+    save_file(sd, os.path.join(out_dir, "model.safetensors"), metadata={"format": "pt"})
+    json.dump({"source": os.path.basename(os.path.dirname(src)), "divided_by_sqrt_width": done},
+              open(os.path.join(out_dir, "format_conversion.json"), "w"), indent=1)
+    return done
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="openpi-converted pi0.5 -> LeRobot checkpoint (format conversion only)")
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--like", required=True, help="a LeRobot pi0.5 config.json to copy settings from")
+    ap.add_argument("--cameras", nargs="+", default=["cam_high", "cam_left_wrist", "cam_right_wrist"])
+    ap.add_argument("--state-dim", type=int, default=14)
+    ap.add_argument("--action-dim", type=int, default=14)
+    a = ap.parse_args()
+    print(convert_openpi(a.src, a.out, a.like, a.cameras, a.state_dim, a.action_dim))

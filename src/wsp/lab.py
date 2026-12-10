@@ -98,7 +98,9 @@ class Lab:
         return getattr(self._plat(task), "HZ", HZ)
 
     def _horizon(self, task, kind=None):
-        return 50 if (kind or self.kind) == "pi05" else getattr(self._plat(task), "HORIZON", 30)
+        """Executed open-loop chunk steps: the platform's evaluation protocol, for every policy (DuoBench 30; pi0.5
+        admission and published rates use 30 of its 50-step chunks)."""
+        return getattr(self._plat(task), "HORIZON", 30)
 
     def _groups(self, task=None):
         task = task or (self.target or {}).get("task") or self._task
