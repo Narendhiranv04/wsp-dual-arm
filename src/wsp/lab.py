@@ -178,7 +178,9 @@ class Lab:
     def inspect_policy(self, task):
         pol = self._policy(task)[0]
         if PI.is_pi05(pol):
-            return {**PI.describe(pol, TASKS[task]["platform"], self._hz(task)), "operators": OPERATORS}
+            d = PI.describe(pol, TASKS[task]["platform"], self._hz(task))
+            return {**d, "predicted_chunk_steps": d["executed_chunk_steps"], "executed_chunk_steps": self._horizon(task),
+                    "operators": OPERATORS}
         cfg, P = pol.config, dict(pol.named_parameters())
         dof = "0..6" if TASKS[task]["platform"] == "duobench" else "0..5"
         return {"type": "ACT (LeRobot)", "platform": TASKS[task]["platform"], "control_hz": self._hz(task),
