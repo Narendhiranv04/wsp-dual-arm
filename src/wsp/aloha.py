@@ -67,22 +67,28 @@ def ground_truth(env, reward):
     return g
 
 
-def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None, **_):
-    """hold = (arm, t0, n_steps); t0 is a step or "stage:k". replay = executed commands [T, 14] (no policy)."""
+def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None,
+            replan_on_release=False, **_):
+    """hold = (arm, t0, n_steps); t0 is a step or "stage:k". replay = executed commands [T, 14] (no policy).
+    replan_on_release: query the policy afresh when a hold ends and execute that chunk from its first step (default
+    False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release)."""
     from . import policy as P
     own = env is None
     env = env or make_env(task)
     obs, _ = env.reset(seed=seed)
-    rec, chunk, last, start, stage, reward = {"exec": [], "gt": []}, None, None, None, 0, 0.0
+    rec, chunk, last, start, stage, reward, qt = {"exec": [], "gt": []}, None, None, None, 0, 0.0, 0
     for t in range(max_steps):
         if replay is not None:
             if t >= len(replay):
                 break
             ex = np.asarray(replay[t], np.float64).copy()
         else:
-            if t % horizon == 0:
-                chunk = P.infer(pol, pre, post, to_batch(obs))[1]
-            ex = np.asarray(chunk[t % horizon], np.float64).copy()
+            release = replan_on_release and start is not None and t == start + hold[2]
+            if chunk is None or t - qt >= horizon or release:
+                chunk, qt = P.infer(pol, pre, post, to_batch(obs))[1], t
+                if release:
+                    rec["replanned_at"] = t
+            ex = np.asarray(chunk[t - qt], np.float64).copy()
         if hold is not None and start is None and (t >= hold[1] if isinstance(hold[1], int)
                                                    else stage >= int(hold[1].split(":")[1])):
             start = t
