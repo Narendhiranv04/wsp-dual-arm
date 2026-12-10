@@ -2,6 +2,7 @@
 
     python -m wsp.videos baseline --platform duobench --task carry_pot --kind act --seeds 300 302 --out <dir>
     python -m wsp.videos edits --session <runs/g1/session_dir> --seeds 300 302 --out <dir>
+    python -m wsp.videos collage --root <videos/baseline> --out <mp4>   # all successful original episodes, one grid
 
 Edit tensors come from Lab.resume: <session>/edits/<id>.npz (saved since 2026-12-10), else each logged operator call
 re-run on the session's cached pairs, used only if its held-out discovery metrics match the ledger (within 2%).
@@ -136,20 +137,88 @@ def edits(session, seeds, out, only=None):
     return status
 
 
+def _successes(root):
+    """(label, path) of every successful nominal baseline episode under root/<bench>/<policy>/<embodiment>/<task>/."""
+    out = []
+    for m in sorted(glob.glob(os.path.join(root, "*", "*", "*", "*", "manifest.json"))):
+        d, man = os.path.dirname(m), json.load(open(m))
+        bench, pol, emb, task = d.split(os.sep)[-4:]
+        out += [(f"{bench} {pol} {emb} {task} s{e['seed']}", os.path.join(d, f"s{e['seed']}_nominal.mp4"))
+                for e in man["episodes"] if e["condition"] == "nominal" and e["success"]]
+    for r in sorted(glob.glob(os.path.join(root, "*", "*", "*", "*", "_result.txt"))):   # RoboTwin eval output
+        d = os.path.dirname(r)
+        if "1.0" in open(r).read().split()[-1]:                     # success rate 1.0: every episode succeeded
+            bench, pol, emb, task = d.split(os.sep)[-4:]
+            out += [(f"{bench} {pol} {emb} {task} ep{os.path.basename(v)[7:-4]}", v)
+                    for v in sorted(glob.glob(os.path.join(d, "episode*.mp4")))]
+    return [(l, v) for l, v in out if os.path.exists(v)]
+
+
+def collage(root, out, tile=(320, 240), fps=30):
+    """One grid video of all successful original episodes, each in real time at its own frame rate (decoded and
+    encoded as a stream); a finished episode holds its last frame, labelled DONE."""
+    import av
+    import cv2
+    items = _successes(root)
+    clips = []
+    for label, v in items:
+        c = av.open(v)
+        st = c.streams.video[0]
+        n = st.frames or sum(1 for _ in av.open(v).decode(video=0))
+        clips.append({"label": label, "c": c, "it": c.decode(video=0), "rate": float(st.average_rate or 30), "n": n,
+                      "k": -1, "img": None})
+    cols = int(np.ceil(np.sqrt(len(clips) * 4 / 3)))
+    rows = int(np.ceil(len(clips) / cols))
+    dur = max(x["n"] / x["rate"] for x in clips)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with av.open(out, "w") as o:
+        s = o.add_stream("libx264", rate=fps)
+        s.height, s.width, s.pix_fmt = rows * tile[1], cols * tile[0], "yuv420p"
+        for i in range(int(dur * fps) + fps):
+            t, grid = i / fps, np.zeros((rows * tile[1], cols * tile[0], 3), np.uint8)
+            for j, x in enumerate(clips):
+                want = min(int(t * x["rate"]), x["n"] - 1)
+                while x["k"] < want:
+                    try:
+                        x["img"], x["k"] = cv2.resize(next(x["it"]).to_ndarray(format="rgb24"), tile,
+                                                      interpolation=cv2.INTER_AREA), x["k"] + 1
+                    except StopIteration:
+                        x["n"] = x["k"] + 1
+                        break
+                img = x["img"].copy()
+                cv2.rectangle(img, (0, 0), (tile[0], 19), (0, 0, 0), -1)
+                cv2.putText(img, x["label"], (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 0), 1, cv2.LINE_AA)
+                if int(t * x["rate"]) >= x["n"]:
+                    cv2.rectangle(img, (0, tile[1] - 24), (150, tile[1]), (0, 0, 0), -1)
+                    cv2.putText(img, "DONE (success)", (4, tile[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1, cv2.LINE_AA)
+                r, c = divmod(j, cols)
+                grid[r * tile[1]:(r + 1) * tile[1], c * tile[0]:(c + 1) * tile[0]] = img
+            for p in s.encode(av.VideoFrame.from_ndarray(grid, format="rgb24")):
+                o.mux(p)
+        for p in s.encode():
+            o.mux(p)
+    for x in clips:
+        x["c"].close()
+    return {"tiles": [x["label"] for x in clips], "grid": [rows, cols], "seconds": round(dur + 1, 1)}
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["baseline", "edits"])
+    ap.add_argument("what", choices=["baseline", "edits", "collage"])
+    ap.add_argument("--root", help="collage: baseline video root")
     ap.add_argument("--platform", default="duobench")
     ap.add_argument("--task")
     ap.add_argument("--kind", default="act")
     ap.add_argument("--checkpoint")
     ap.add_argument("--session")
     ap.add_argument("--only", nargs="*")
-    ap.add_argument("--seeds", type=int, nargs=2, required=True, help="half-open range [start, stop)")
+    ap.add_argument("--seeds", type=int, nargs=2, help="half-open range [start, stop)")
     ap.add_argument("--hold", nargs=3, action="append", default=[], metavar=("ARM", "TRIGGER", "SECONDS"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    if a.what == "baseline":
+    if a.what == "collage":
+        print(json.dumps(collage(a.root, a.out)))
+    elif a.what == "baseline":
         print(json.dumps(baseline(a.platform, a.task, a.kind, a.checkpoint, a.seeds, a.out,
                                   [(x, t, float(d)) for x, t, d in a.hold])))
     else:
