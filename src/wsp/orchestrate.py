@@ -113,7 +113,11 @@ BRIEF = ("Agentic weight-space programming of bimanual coordination in frozen pr
          "forward-only edits of existing weights (no training, no gradients). Coordination categories per task phase: "
          "C1 independent, C2 event-dependent/sequential, C3 symmetric spatial, C4 asymmetric, C5 conflict-aware, C6 "
          "adaptive. Suppress unnecessary cross-arm dependence or strengthen necessary dependence, preserving the rest. "
-         "Fixed criteria per objective: " + json.dumps({k: v for k, v in LB.OBJ.items() if k != "budgets"}))
+         "Fixed criteria per objective (protocol {protocol}): {criteria}")
+
+
+def brief(protocol):
+    return BRIEF.format(protocol=protocol, criteria=json.dumps({o: LB.criteria(protocol, o) for o in ("suppress", "strengthen")}))
 
 
 def tools_for(lab, role):
@@ -146,10 +150,10 @@ def state(lab):
             "candidates": {k: cand(v) for k, v in lab.edits.items()}, "budget_used": lab.budget}
 
 
-def run(backend, log_dir, port=8091, rounds=None, resume=None):
+def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
     """resume: a previous session directory; its locked target, candidates and notes carry over and the session
     starts at the programmer (diagnosis and the lock are inherited, not repeated)."""
-    lab, lim = LB.Lab(log_dir), LB.OBJ["budgets"]
+    lab, lim = LB.Lab(log_dir, protocol), LB.OBJ["budgets"]
     log, notes, usage = os.path.join(log_dir, f"session_{backend}_{int(time.time())}.jsonl"), {}, {}
     order = ["analyst", "investigator", "investigator#lock", "programmer", "evaluator"]
     if resume:
@@ -189,7 +193,7 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None):
             extra = ""
             if role == "programmer":
                 extra = f" You may register up to {lab.round_cap - lab.budget['candidate_edits']} candidate edits in this round."
-            ctx = BRIEF + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
+            ctx = brief(lab.protocol) + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
             text, used = s.run(ctx + "\n\nTask for you: " + PROMPTS[role] + extra)
         if not (text or "").strip():
             text = "[orchestrator digest: the role returned no final text]\n" + digest(s)

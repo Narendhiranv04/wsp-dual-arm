@@ -3,6 +3,7 @@ from wsp import agent, orchestrate as O
 
 
 class StubLab:
+    protocol = "G1"
     def __init__(self, log_dir):
         self.target, self.edits, self.records, self.round_cap = None, {}, [], None
         self.budget = {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
@@ -29,7 +30,7 @@ class StubLab:
 
 def test_orchestrator_enforces_evaluation(monkeypatch, tmp_path):
     lab = StubLab(str(tmp_path))
-    monkeypatch.setattr(O.LB, "Lab", lambda d: lab)
+    monkeypatch.setattr(O.LB, "Lab", lambda d, protocol="G1": lab)
     script = {"investigator": lambda s: s.tools["declare_target"]["fn"](), "programmer": lambda s: s.tools["edit"]["fn"]()}
 
     class FakeSession:

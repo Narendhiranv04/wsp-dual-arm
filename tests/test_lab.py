@@ -43,3 +43,28 @@ def test_weighted_compose_and_slowdown_criterion(tmp_path):
     assert L._cl_score([row(105.0)] * 8, T, crit, 1)["accept"]
     slow = L._cl_score([row(130.0)] * 8, T, crit, 1)
     assert not slow["accept"] and not slow["slowdown_ok"]
+
+
+def test_protocol_g2_overrides_and_final_test(tmp_path, monkeypatch):
+    import numpy as np
+    g1, g2 = LB.criteria("G1", "strengthen"), LB.criteria("G2", "strengthen")
+    assert g1["target_ratio_min"] == 1.25 and g2["target_ratio_min"] == 1.10 and g2["closed_loop"]["final_test_required"]
+    assert "final_test_required" not in g1["closed_loop"] and g2["closed_loop"]["ci_level"] == g1["closed_loop"]["ci_level"]
+    L = LB.Lab(str(tmp_path), "G2")
+    T = {"objective": "strengthen", "arm": "right", "task": "spring_door"}
+    row = lambda e: {"original_success": 1.0, "edited_success": 1.0, "original_t_success": 100.0, "edited_t_success": 100.0,
+                     "original_right": None, "edited_right": None, "original_left": None, "edited_left": None,
+                     "original_right_held_success": 0.0, "edited_right_held_success": e}
+    rows = [row(1.0)] * 6 + [row(0.0)] * 26           # resolved gain 0.19 < DuoBench floor 0.25 -> rejected
+    assert not L._cl_score(rows, T, g2["closed_loop"], 1)["accept"]
+    floor0 = {**g2["closed_loop"], "min_effect_by_platform": {"duobench": 0.0}}
+    assert L._cl_score(rows, T, floor0, 1)["accept"]   # same data above a zero floor -> accepted
+    L.target = {"criteria": g2, "objective": "strengthen"}
+    L.edits["E01_x"] = {"tensors": {}}
+    L._offline = lambda t, s: {}
+    L._offline_pass = lambda off: {"target": True}
+    L._closed_loop = lambda eid, n=16, split="validation": {"accept": split == "validation", "split": split}
+    monkeypatch.setattr(L, "_ledger", lambda row: None)
+    L.budget["closed_loop"] = 0
+    res = L.evaluate("E01_x", closed_loop=True)
+    assert res["final_test"]["accept"] is False and res["accepted"] is False   # validation pass, final test fails

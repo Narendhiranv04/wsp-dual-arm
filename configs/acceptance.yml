@@ -66,3 +66,18 @@ objectives:
     extend_seeds_to: 32
   budgets: {candidate_edits: 10, first_round_edits: 4, edits_per_refine: 3, refine_rounds: 2,
             closed_loop_evaluations: 2, probes_per_session: 12, probe_seeds_max: 10, agent_calls_per_role: 14}
+
+# ---- Protocol G2 (owner decision 2026-12-10, after the G1.3 session `aloha_qwen27_g13_resume_v3`; G1 stays the
+# criterion for every session started under it). Fixed before any G2 session. Overrides of `objectives`, selected per
+# session (`g1 --protocol G2`). The offline gate becomes a SCREEN (worth a closed loop?); the closed loop decides:
+# behaviour must improve over the original with a 95% CI excluding 0 and the effect above the platform noise floor
+# (ALOHA rollouts are bit-identical: floor 0; DuoBench keeps the G1 effect size until the zero-edit placebo measures
+# its floor), with no nominal regression; acceptance ALSO requires the same improvement on the sealed final-test
+# seeds, so an edit whose development results were seen before G2 existed can only be accepted on fresh data.
+protocols:
+  G2:
+    suppress: {target_ratio_max: 0.90, untargeted_direction_ratio_max: 1.10, protected_ratio_range: [0.80, 1.25],
+               normal_drift_rms_max: 0.06}
+    strengthen: {target_ratio_min: 1.10, protected_ratio_range: [0.80, 1.25], normal_drift_rms_max: 0.06,
+                 wait_original_min: 0.0, wait_ratio_min: 1.0}
+    closed_loop: {min_effect_by_platform: {aloha: 0.0, duobench: 0.25}, final_test_required: true}
