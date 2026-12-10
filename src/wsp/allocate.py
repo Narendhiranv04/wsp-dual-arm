@@ -41,12 +41,13 @@ def weight_of(pol, group):
 
 @contextlib.contextmanager
 def applied(pol, edits):
-    """Temporarily add {param_name: delta (float64 array)} to the policy's parameters (native dtype)."""
+    """Temporarily add {param_name: delta (float64 array)} to the policy's parameters, rounded once to the native
+    dtype exactly as policy.write_tensor writes the persistent edit (so offline scores are the saved checkpoint's)."""
     P = dict(pol.named_parameters())
     saved = {n: P[n].detach().clone() for n in edits}
     with torch.no_grad():
         for n, d in edits.items():
-            P[n].add_(torch.as_tensor(d, dtype=P[n].dtype, device=P[n].device))
+            P[n].copy_((P[n].double() + torch.as_tensor(d, dtype=torch.float64, device=P[n].device)).to(P[n].dtype))
     try:
         yield
     finally:

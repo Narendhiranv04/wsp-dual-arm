@@ -49,7 +49,7 @@ def baseline(platform, task, kind, checkpoint, seeds, out, holds=()):
     D = _platform(platform)
     pol, pre, post = P.load(checkpoint, kind)
     env = D.make_env(task)
-    hor = 50 if kind == "pi05" else getattr(D, "HORIZON", 30)
+    hor = getattr(D, "HORIZON", 30)   # platform protocol for every policy (DuoBench 30, ALOHA 100)
     hz = getattr(D, "HZ", 30)
     rows = []
     for s in range(*seeds):

@@ -97,7 +97,7 @@ def replay(pol, tokens, pos, horizon=30, batch=64):
     pi0.5: tokens = stored sample ids, pos = pi05.Store (fixed-noise replay of the action expert)."""
     from . import pi05 as PI
     if PI.is_pi05(pol):
-        return PI.replay(pol, tokens, pos, batch=min(batch, 16))
+        return PI.replay(pol, tokens, pos)
     m, out = pol.model, []
     dev = next(pol.parameters()).device
     pe = torch.as_tensor(pos, dtype=torch.float32, device=dev)[:, None]

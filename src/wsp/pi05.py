@@ -145,10 +145,11 @@ def _prefix(pol, store, ids, batch=1):
                 store.kv[i] = ([(k[r:r + 1].cpu(), v[r:r + 1].cpu()) for k, v in layers], pad[r:r + 1].cpu())
 
 
-def replay(pol, ids, store, horizon=None, batch=16):
+def replay(pol, ids, store, horizon=None, batch=1):
     """Normalized action chunks [n, horizon, action_dim] from stored samples, fixed noise, native denoising.
-    Every denoising batch is padded to `batch` rows (repeating its last sample), so kernel choice and hence the
-    result for a sample never depend on how many samples are replayed (batch=1 reproduces native inference)."""
+    Default batch 1 = native inference exactly (measured max |diff| 0) and no padded rows reach forward hooks.
+    batch > 1 pads every batch to `batch` rows (composition-invariant, within 0.0046 of native); hooks then also
+    see the padded rows, so it is only for hook-free output replays."""
     from transformers import DynamicCache
     m, c = pol.model, pol.config
     dev, ids = next(pol.parameters()).device, [int(i) for i in np.asarray(ids).ravel()]

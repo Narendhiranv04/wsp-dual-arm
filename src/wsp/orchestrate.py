@@ -35,7 +35,8 @@ SPECS = {
     "necessity": ("Open-loop necessity replay: one arm delayed vs both delayed (control).",
                   {"task": TASK, "arm": ARM, "trigger": S, "duration_s": N, "n": I}, ["task", "arm"]),
     "make_pairs": ("Rendered counterfactual pairs on discovery seeds (all stages, both arms lagging 1-2 s): other-arm "
-                   "response and input attribution per stage.", {"task": TASK, "n": I}, ["task"]),
+                   "response and input attribution per stage. declare_target reuses this discovery set, so use n >= 4 seeds "
+                   "(fewer can leave too few target pairs to lock).", {"task": TASK, "n": I}, ["task"]),
     "declare_target": ("Lock ONE target for the session: task, target phases (stages), category (must be registered "
                        "for those phases), objective (suppress for C1; strengthen for C2-C6), and arm = the DELAYED arm "
                        "whose delay the other arm should (strengthen) or should not (suppress) respond to. Refused "
