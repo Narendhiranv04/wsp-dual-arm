@@ -645,6 +645,8 @@ class Lab:
         e = self.edits.get(edit_id)
         if e is None:
             return {"error": "unknown edit"}
+        if (e.get("evaluation") or {}).get("closed_loop"):   # one closed loop per edit (no re-rolling):
+            return {**e["evaluation"], "note": "already evaluated in closed loop; the recorded result stands"}
         off = self._offline(e["tensors"], "validation")
         ok = self._offline_pass(off)
         res = {"edit_id": edit_id, "split": "development_validation", "offline": off, "offline_pass": ok,
