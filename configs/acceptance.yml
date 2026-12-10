@@ -99,7 +99,11 @@ protocols:
     hold_executor: replan_on_release
     strengthen: {signed_absolute: true, wait_gain_min: 0.10, min_scenes: 6, protected_ratio_range: [0.80, 1.25],
                  normal_drift_rms_max: 0.06}
-    scenes: {discovery: 8, calibration: 12, validation: 12}   # successful scenes whose pairs are built per split
+    scenes: {discovery: 8, calibration: 36, validation: 12}   # successful scenes whose pairs are built per split
+    # calibration 12 -> 36 (2026-12-11, before any G3 session, edit or acceptance decision; thresholds unchanged): the
+    # admission feasibility probe's held-out leakage fell with independent calibration scenes (ALOHA transfer_cube
+    # receiver lag, action head: 12 -> 0.057, 24 -> 0.054, 36 -> 0.048); admission at 36 must replicate on fresh
+    # held-out discovery scenes (admit --heldout-skip 8) before the target is admitted.
     min_target_scenes: 6                                      # scenes contributing target pairs, every split
     admission:
       nominal_success_min: 0.40       # screening seeds 0-49, nominal (unheld) success rate

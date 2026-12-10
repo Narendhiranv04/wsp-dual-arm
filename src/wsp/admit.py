@@ -174,10 +174,21 @@ def tensor_feasibility(W, rows, cal, dis, e=0.99, s=STRENGTH):
                 "rel_norm": round(float(np.linalg.norm(dW) / max(np.linalg.norm(W[rows]), 1e-300)), 4)}
 
 
-def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None):
-    """cal_scenes: diagnostic override of the number of calibration scenes (data-scaling of leakage)."""
+def _drop_scenes(meta, A, k):
+    """Pairs of all but the first k scenes (seeds in order): an independent held-out set for replication."""
+    first = sorted({m["seed"] for m in meta})[:k]
+    idx = [i for i, m in enumerate(meta) if m["seed"] not in first]
+    return [meta[i] for i in idx], {n: (v[idx] if n != "pos" and hasattr(v, "shape") and v.shape[:1] == (len(meta),) else v)
+                                    for n, v in A.items()}
+
+
+def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, heldout_skip=0):
+    """cal_scenes: number of calibration scenes (default: G3). heldout_skip: replicate on held-out discovery scenes
+    9.. 8+skip instead of the first 8 (fresh scenes, so a re-run is not a re-read of the same data)."""
     if cal_scenes:
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
+    if heldout_skip:
+        L.pairs[(task, "discovery")] = _drop_scenes(*L._build(task, "discovery", 8 + int(heldout_skip)), int(heldout_skip))
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
@@ -223,6 +234,7 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None):
     L.target = None
     return {"probe": "feasibility", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "strength": s,
             "baseline_scene_wait": w0, "calibration_scenes": len({m["seed"] for m in mc}),
+            "heldout_scenes": sorted({int(m["seed"]) for m in md}),
             "fit": "calibration scenes", "heldout": "discovery scenes", "tensors": out,
             "action_space_heldout_discovery": act, "target_response_change_cosines": cosines}
 
@@ -261,7 +273,8 @@ def main():
     ap.add_argument("--n", type=int)
     ap.add_argument("--tensors", nargs="+")
     ap.add_argument("--act", type=int, default=3)
-    ap.add_argument("--cal-scenes", type=int, help="feasibility diagnostic: calibration scenes (default: G3 scenes)")
+    ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
+    ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -276,7 +289,7 @@ def main():
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         else:
-            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes)
+            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in res.items() if k not in ("per_scene", "tensors")}, default=str)[:3000])

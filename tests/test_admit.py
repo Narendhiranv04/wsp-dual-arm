@@ -76,3 +76,10 @@ def test_feasibility_direction_free_and_reversal():
     for k in ("heldout_share_reached", "heldout_leakage_protected", "heldout_target_share_editable"):
         assert abs(fp[k] - fm[k]) < 1e-9
     assert fp["heldout_target_share_editable"] > 0.9 and fp["heldout_protected_normal_share_editable"] < 1e-6
+
+
+def test_drop_scenes_keeps_only_later_scenes():
+    meta = [{"seed": s} for s in (5, 5, 7, 9, 9, 11)]
+    A = {"base_tok": np.arange(6), "pos": np.zeros(3)}
+    m, a = AD._drop_scenes(meta, A, 2)
+    assert [x["seed"] for x in m] == [9, 9, 11] and list(a["base_tok"]) == [3, 4, 5] and a["pos"].shape == (3,)
