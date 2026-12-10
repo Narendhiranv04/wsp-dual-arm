@@ -554,7 +554,7 @@ class Lab:
 
         def hook(m, a, o):
             x = (o[0] if isinstance(o, tuple) else o).clone()
-            x[sl] = x[sl] @ Pm.to(dev)
+            x[sl] = (x[sl].float() @ Pm.to(dev)).to(x.dtype)  # project in fp32; bf16 policies (π0.5) keep their dtype
             return (x, *o[1:]) if isinstance(o, tuple) else x
         self._offline({}, "discovery")                    # cache unablated references before hooking
         h = mod.register_forward_hook(hook)
