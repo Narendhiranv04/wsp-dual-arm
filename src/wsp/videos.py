@@ -3,9 +3,8 @@
     python -m wsp.videos baseline --platform duobench --task carry_pot --kind act --seeds 300 302 --out <dir>
     python -m wsp.videos edits --session <runs/g1/session_dir> --seeds 300 302 --out <dir>
 
-Edit tensors come from <session>/edits/<id>.npz (saved since 2026-12-10). For earlier sessions they are rebuilt by
-re-running each logged operator call on the session's cached pairs (deterministic); a rebuilt edit is used only if
-its held-out discovery metrics match the ledger (tolerance 2%), otherwise it is reported as not reproducible.
+Edit tensors come from Lab.resume: <session>/edits/<id>.npz (saved since 2026-12-10), else each logged operator call
+re-run on the session's cached pairs, used only if its held-out discovery metrics match the ledger (within 2%).
 Each edit video: left = original policy, right = edited policy, same seed; nominal and with the target's delayed arm
 held at the target phase entry. Inference only; nothing trains.
 """
@@ -68,42 +67,14 @@ def baseline(platform, task, kind, checkpoint, seeds, out, holds=()):
     return rows
 
 
-def _rebuild(session, verdict):
-    """Edit tensors per candidate id: saved npz, else re-run the logged operator calls (verified against the ledger)."""
+def _rebuild(session):
+    """Edit tensors per candidate id via Lab.resume (saved deltas, or re-run operator calls verified on the ledger)."""
     from . import lab as LB
-    ledger = [json.loads(l) for l in open(os.path.join(session, "edits_ledger.jsonl"))]
-    cands = [r for r in ledger if r["event"] == "candidate"]
-    out, status = {}, {}
-    for r in cands:
-        f = os.path.join(session, "edits", f"{r['edit_id']}.npz")
-        if os.path.exists(f):
-            z = np.load(f)
-            out[r["edit_id"]], status[r["edit_id"]] = {k.replace("__", "."): z[k].astype(np.float64) for k in z.files}, "saved"
-    todo = [r for r in cands if r["edit_id"] not in out]
-    if todo:
-        T = verdict["target"]
-        work = os.path.join(session, "_rebuild")
-        os.makedirs(os.path.join(work, "pairs"), exist_ok=True)
-        for p in glob.glob(os.path.join(session, "pairs", "*.npz")):
-            q = os.path.join(work, "pairs", os.path.basename(p))
-            if not os.path.exists(q):
-                os.symlink(p, q)
-        L = LB.Lab(work)
-        L.lim = {**L.lim, "candidate_edits": 10 ** 6}
-        L.declare_target(T["task"], T["phases"], T["category"], T["objective"], T["arm"], "video rebuild")
-        for r in todo:
-            pr = r.get("params") or {}
-            if r["operator"] == "allocate" or "parts" in pr:
-                status[r["edit_id"]] = "not rebuilt (allocation/composition)"
-                continue
-            res = L.edit(r["operator"], r["where"], **{k: pr.get(k) for k in ("strength", "k", "protect_tol", "ridge")})
-            got, want = res.get("heldout_discovery") or {}, r.get("heldout_discovery") or {}
-            ok = bool(got) and all(abs((got.get(k) or 0) - (want.get(k) or 0)) <= 0.02 * max(abs(want.get(k) or 0), 1e-3)
-                                   for k in ("target_ratio", "protected_ratio", "normal_drift_rms"))
-            if ok:
-                out[r["edit_id"]] = L.edits[res["edit_id"]]["tensors"]
-            status[r["edit_id"]] = "rebuilt, metrics match ledger" if ok else f"not reproducible ({json.dumps(got)})"
-    return out, status
+    L = LB.Lab(os.path.join(session, "_rebuild"))
+    res = L.resume(session)
+    if "error" in res:
+        raise RuntimeError(res)
+    return {k: v["tensors"] for k, v in L.edits.items()}, res["candidates"]
 
 
 def edits(session, seeds, out, only=None):
@@ -112,7 +83,7 @@ def edits(session, seeds, out, only=None):
     T = verdict["target"]
     if T is None:
         return {"error": "session locked no target"}
-    tensors, status = _rebuild(session, verdict)
+    tensors, status = _rebuild(session)
     plat = LB.TASKS[T["task"]]["platform"]
     D, task = _platform(plat), T["task"]
     hz, hor = getattr(D, "HZ", 30), getattr(D, "HORIZON", 30)

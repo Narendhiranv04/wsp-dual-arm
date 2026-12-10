@@ -6,6 +6,7 @@ deterministic evaluator on the selected edit even if a role skips it; closed loo
 acceptance = deterministic criteria only (an LLM 'accept' never overrides them); every candidate and evaluation in
 the ledger. No reasoning model runs with the edited policy.
 """
+import glob
 import json
 import os
 import time
@@ -54,10 +55,17 @@ SPECS = {
     "edit": ("Construct a persistent forward-only weight edit with one operator on one compatible tensor, fitted on "
              "calibration pairs; returns fit and held-out discovery ratios.", {"operator": {"enum": LB.OPERATORS},
              "tensor": {"enum": LB.COMPAT}, "strength": N, "k": I, "protect_tol": N, "ridge": N}, ["operator", "tensor"]),
-    "allocate": ("Response-based multi-layer allocation over compatible tensors.", {"tensors": {"type": "array",
-                 "items": S}, "k": I, "strength": N, "protect_weight": N, "max_rel_norm": N}, ["tensors"]),
-    "compose": ("Sum registered edits (complementary programs across tensors/operators).", {"edit_ids": {"type": "array",
-                "items": S}}, ["edit_ids"]),
+    "allocate": ("Response-based multi-layer allocation: measures (forward finite differences on calibration pairs) how "
+                 "k candidate directions per tensor move the target contrast, the protected contrast and normal outputs, "
+                 "then solves a preservation-penalised least-squares split of the desired target change across the given "
+                 "tensors under a per-tensor relative-norm cap (protect_weight trades target gain against protected "
+                 "change and drift). Reports its linear prediction and whether the caps bind.",
+                 {"tensors": {"type": "array", "items": S}, "k": I, "strength": N, "protect_weight": N,
+                  "max_rel_norm": N}, ["tensors"]),
+    "compose": ("New candidate = weighted sum of registered edits, weights in [-2, 2] (default 1 each), e.g. combine an "
+                "edit that reaches the target with one that cancels its drift or protected change, or rescale one edit "
+                "(single id with a weight). Counts as a candidate edit.", {"edit_ids": {"type": "array", "items": S},
+                "weights": {"type": "array", "items": N}}, ["edit_ids"]),
     "list_candidates": ("Registered candidate edits.", {}, []),
     "evaluate": ("Deterministic evaluator on development-validation data against the locked criteria; closed_loop "
                  "true runs paired rollouts of the saved, reloaded edited checkpoint (only after an offline pass).",
@@ -100,16 +108,45 @@ def tools_for(lab, role):
                 "fn": getattr(lab, n)} for n in ROLE_TOOLS[role]}
 
 
+KEYS = ("target_ratio", "untargeted_direction_ratio", "protected_ratio", "normal_drift_rms", "target_wait_ratio")
+
+
 def state(lab):
+    """Locked target and every candidate with its numbers: held-out discovery metrics and, once evaluated, the
+    development-validation metrics with per-criterion pass flags and the closed-loop summary."""
+    def cand(v):
+        ev, d = v.get("evaluation") or {}, v.get("discovery") or {}
+        out = {"operator": v["operator"], "where": v["where"], "params": v.get("params"),
+               "heldout_discovery": {k: d.get(k) for k in KEYS if d.get(k) is not None}}
+        if ev:
+            out["validation"] = {k: (ev.get("offline") or {}).get(k) for k in KEYS}
+            out["criteria_pass"] = ev.get("offline_pass")
+            cl = ev.get("closed_loop")
+            if cl:
+                out["closed_loop"] = {k: cl.get(k) for k in ("relative_effect", "threshold", "ci95", "effect_resolved",
+                                                              "nominal_time_ratio_median", "nominal_success_original",
+                                                              "nominal_success_edited", "accept", "error") if k in cl}
+        if v.get("from_session"):
+            out["from_session"] = v["from_session"]
+        return out
     return {"target": lab.target and {k: lab.target[k] for k in ("task", "phases", "category", "objective", "arm")},
-            "candidates": {k: {"operator": v["operator"], "where": v["where"], "evaluation": (v.get("evaluation") or {}).get("offline_pass")}
-                           for k, v in lab.edits.items()}, "budget_used": lab.budget}
+            "candidates": {k: cand(v) for k, v in lab.edits.items()}, "budget_used": lab.budget}
 
 
-def run(backend, log_dir, port=8091, rounds=None):
+def run(backend, log_dir, port=8091, rounds=None, resume=None):
+    """resume: a previous session directory; its locked target, candidates and notes carry over and the session
+    starts at the programmer (diagnosis and the lock are inherited, not repeated)."""
     lab, lim = LB.Lab(log_dir), LB.OBJ["budgets"]
     log, notes, usage = os.path.join(log_dir, f"session_{backend}_{int(time.time())}.jsonl"), {}, {}
     order = ["analyst", "investigator", "investigator#lock", "programmer", "evaluator"]
+    if resume:
+        res = lab.resume(resume)
+        if "error" in res:
+            raise RuntimeError(f"resume failed: {res}")
+        prev = json.load(open(sorted(glob.glob(os.path.join(resume, "verdict_*.json")))[-1]))
+        notes = {"previous_session": os.path.basename(resume.rstrip("/")), "carried_candidates": res["candidates"],
+                 **{f"previous:{k}": v[:1500] for k, v in prev["notes"].items() if k.startswith(("investigator", "evaluator"))}}
+        order = ["programmer", "evaluator"]
     for r in range(int(rounds if rounds is not None else lim["refine_rounds"])):
         order += [f"programmer#{r + 2}", f"evaluator#{r + 2}"]
     last_eval, sessions = None, {}
@@ -120,7 +157,7 @@ def run(backend, log_dir, port=8091, rounds=None):
         if role == "programmer" and lab.target is None:
             notes["orchestrator"] = "no target declared; session ends without edits"
             break
-        if "#" in step and role in ("programmer", "evaluator") and step != "investigator#lock":
+        if ("#" in step or resume) and role in ("programmer", "evaluator") and step != "investigator#lock":
             if any(e.get("evaluation", {}).get("accepted") for e in lab.edits.values()):
                 break
             if lab.budget["candidate_edits"] >= lim["candidate_edits"]:   # refine while budget remains (harness rule)
@@ -148,7 +185,11 @@ def run(backend, log_dir, port=8091, rounds=None):
         if role == "evaluator":
             last_eval = step
             enforce(lab, text or "", s, notes, step)
-    verdict = {"target": lab.target, "notes": notes, "usage": usage, "records": lab.records,
+    for k, v in lab.edits.items():   # sealed final-test confirmation, once per accepted edit, never shown to agents
+        if v.get("evaluation", {}).get("accepted") and "final_test" not in v:
+            lab.confirm(k)
+    verdict = {"target": lab.target, "notes": notes, "usage": usage, "records": lab.records, "resumed_from": resume,
+               "final_test": {k: v["final_test"] for k, v in lab.edits.items() if "final_test" in v},
                "accepted": [k for k, v in lab.edits.items() if v.get("evaluation", {}).get("accepted")],
                "edits": {k: {kk: vv for kk, vv in v.items() if kk != "tensors"} for k, v in lab.edits.items()}}
     with open(os.path.join(log_dir, f"verdict_{backend}.json"), "w") as f:

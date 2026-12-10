@@ -174,16 +174,31 @@ def allocate(pol, cal, lagging_arm, groups, k=4, strength=1.0, lam=10.0, rho=1e-
     Rm = np.vstack([np.stack([c[2]["carry"] for c in cols], 1), np.stack([c[2]["normal"] for c in cols], 1)])
     d = sign * strength * m0["approach"]
     G = S.T @ S + lam * Rm.T @ Rm + rho * np.eye(len(cols)) * np.trace(S.T @ S) / len(cols)
-    alpha = np.linalg.solve(G, S.T @ d)
+    grp = np.array([groups.index(c[0]) for c in cols])
+    # Per-tensor norm caps as constraints (basis edits are orthonormal, so ||dW_g|| / ||W_g|| = ||alpha_g||):
+    # group-ridge multipliers raised until every tensor is within its cap (closed-form solves, no search on reward).
+    mu, free = np.zeros(len(groups)), np.linalg.solve(G, S.T @ d)
+    for _ in range(60):
+        alpha = np.linalg.solve(G + np.diag(mu[grp]), S.T @ d)
+        norms = np.array([np.linalg.norm(alpha[grp == j]) for j in range(len(groups))])
+        over = norms > max_rel_norm * 1.001
+        if not over.any():
+            break
+        mu[over] = np.maximum(mu[over] * 2.0, 1e-3 * np.trace(G) / len(cols))
     edits, alloc = {}, {}
-    for g in groups:
-        a = [(alpha[i], c[1]) for i, c in enumerate(cols) if c[0] == g]
-        dW = sum(ai * Wn[g] * b for ai, b in a)
-        rel = float(np.linalg.norm(dW) / Wn[g])
-        if rel > max_rel_norm:                            # explicit per-tensor budget: shrink, never exceed
-            dW, rel = dW * max_rel_norm / rel, max_rel_norm
+    for j, g in enumerate(groups):
+        a = alpha[grp == j]
+        rel = float(np.linalg.norm(a))
+        if rel > max_rel_norm:                            # safety only; the solve above already respects the cap
+            a, rel = a * max_rel_norm / rel, max_rel_norm
+            alpha[grp == j] = a
+        dW = sum(ai * Wn[g] * cols[i][1] for ai, i in zip(a, np.flatnonzero(grp == j)))
         pname = info[g]["param"]
         edits[pname] = edits.get(pname, 0) + dW
-        alloc[g] = {"rel_fro_norm": round(rel, 4), "alpha": [round(float(x[0]), 4) for x in a], **info[g]}
-    pred = {"approach_ratio_linear": float(np.linalg.norm(m0["approach"] + S @ alpha) / np.linalg.norm(m0["approach"]))}
+        alloc[g] = {"rel_fro_norm": round(rel, 4), "uncapped_rel_norm": round(float(np.linalg.norm(free[grp == j])), 4),
+                    "alpha": [round(float(x), 4) for x in a], **info[g]}
+    lin = lambda al, key: float(np.linalg.norm(m0[key] + np.stack([c[2][key] for c in cols], 1) @ al)
+                                / max(np.linalg.norm(m0[key]), 1e-12))
+    pred = {"approach_ratio_linear": lin(alpha, "approach"), "carry_ratio_linear": lin(alpha, "carry"),
+            "uncapped_approach_ratio_linear": lin(free, "approach"), "cap_binding": bool(mu.any())}
     return edits, alloc, pred

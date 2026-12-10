@@ -56,5 +56,13 @@ objectives:
     # strengthen objectives: inheritance is undefined when the unedited policy fails under the hold (ALOHA giver hold:
     # 0/9), so the target metric is success with the delayed arm held (paired mean gain, absolute, over seeds)
     held_success_gain_min: 0.25
+    # protocol G1.3 (fixed 2026-12-10 on the owner's directive, before any ALOHA candidate passed offline and before
+    # any closed loop under G1.2 on ALOHA; adds requirements, re-scores nothing): a strengthened dependence must be an
+    # event-dependent response, not a generic slow-down, so the edited policy's nominal time to success may not
+    # exceed the original's by > 10% (paired median over seeds where both succeed). An unresolved CI with a point
+    # effect at or above threshold extends the SAME split to more seeds once (never a re-roll of the same seeds).
+    # An accepted edit gets ONE closed loop on the sealed final_test seeds, reported separately.
+    nominal_slowdown_max: 0.10
+    extend_seeds_to: 32
   budgets: {candidate_edits: 10, first_round_edits: 4, edits_per_refine: 3, refine_rounds: 2,
             closed_loop_evaluations: 2, probes_per_session: 12, probe_seeds_max: 10, agent_calls_per_role: 14}

@@ -23,3 +23,23 @@ def test_empty_and_duplicate_edits_not_registered(tmp_path):
     assert ok["edit_id"] == "E01_leace" and L.budget["candidate_edits"] == 1
     dup = L._register("leace", "h", {"w": np.ones((2, 2))}, {"k": 3}, {})
     assert dup["duplicate_of"] == "E01_leace" and L.budget["candidate_edits"] == 1
+
+
+def test_weighted_compose_and_slowdown_criterion(tmp_path):
+    import numpy as np
+    L = LB.Lab(str(tmp_path))
+    L._offline = lambda tensors, split: {}
+    L._register("leace", "h", {"w": np.ones((2, 2))}, {}, {})
+    L._register("memit", "g", {"v": np.ones(3)}, {}, {})
+    assert "error" in L.compose(["E01_leace"]) and "error" in L.compose(["E01_leace", "E02_memit"], [3.0, 1.0])
+    c = L.compose(["E01_leace", "E02_memit"], [0.5, -1.0])
+    e = L.edits[c["edit_id"]]
+    assert np.allclose(e["tensors"]["w"], 0.5) and np.allclose(e["tensors"]["v"], -1.0) and L.budget["candidate_edits"] == 3
+    T = {"objective": "strengthen", "arm": "right"}
+    crit = {"effect_min_relative": 0.25, "held_success_gain_min": 0.25, "ci_level": 0.95, "nominal_success_drop_max": 0.1, "nominal_slowdown_max": 0.1}
+    row = lambda te: {"original_success": 1.0, "edited_success": 1.0, "original_t_success": 100.0, "edited_t_success": te,
+                      "original_right": None, "edited_right": None, "original_left": None, "edited_left": None,
+                      "original_right_held_success": 0.0, "edited_right_held_success": 1.0}
+    assert L._cl_score([row(105.0)] * 8, T, crit, 1)["accept"]
+    slow = L._cl_score([row(130.0)] * 8, T, crit, 1)
+    assert not slow["accept"] and not slow["slowdown_ok"]

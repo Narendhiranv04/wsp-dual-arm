@@ -10,6 +10,7 @@ inside `evaluate`. Internally the target phases carry allocate's 'approach' labe
 the 'carry' label, so the response-allocation and patching code is shared with the earlier case study.
 """
 import copy
+import glob
 import json
 import os
 from collections import Counter
@@ -581,26 +582,74 @@ class Lab:
                "heldout_discovery": self._offline(tensors, "discovery")}
         if W is not None:
             out["rel_fro_norm"] = _r(np.linalg.norm(dW) / np.linalg.norm(W))
+        self.edits[eid]["discovery"] = out["heldout_discovery"]
         self._ledger({"event": "candidate", **{k: v for k, v in out.items()}})
         return out
 
-    def compose(self, edit_ids):
+    def compose(self, edit_ids, weights=None):
+        """Weighted sum of registered edits (agent-chosen coefficients, |w| <= 2); a new budgeted candidate."""
         ids = [e for e in edit_ids if e in self.edits]
-        if len(ids) < 2:
-            return {"error": "need >= 2 known edit ids"}
+        w = [1.0] * len(ids) if weights is None else [float(x) for x in weights]
+        if len(ids) < 1 or len(ids) != len(edit_ids) or len(w) != len(ids) or (len(ids) < 2 and w[0] == 1.0):
+            return {"error": "need known edit ids (>= 2, or one with a weight != 1) and one weight per id"}
+        if any(abs(x) > 2.0 for x in w):
+            return {"error": "weights must lie in [-2, 2]"}
+        if not self._cap_ok():
+            return {"error": "candidate-edit budget for this round exhausted"}
         tensors = {}
-        for e in ids:
+        for e, x in zip(ids, w):
             for n, d in self.edits[e]["tensors"].items():
-                tensors[n] = tensors.get(n, 0) + d
-        eid = "C_" + "+".join(ids)
-        self.edits[eid] = {"tensors": tensors, "operator": "compose", "where": "+".join(self.edits[e]["where"] for e in ids),
-                           "params": {"parts": ids}}
-        os.makedirs(os.path.join(self.log_dir, "edits"), exist_ok=True)
-        np.savez_compressed(os.path.join(self.log_dir, "edits", f"{eid}.npz"),
-                            **{n.replace(".", "__"): np.asarray(v, np.float32) for n, v in tensors.items()})
-        out = {"edit_id": eid, "parts": ids, "heldout_discovery": self._offline(tensors, "discovery")}
-        self._ledger({"event": "composition", **out})
-        return out
+                tensors[n] = tensors.get(n, 0) + x * d
+        return self._register("compose", "+".join(f"{x:g}*{e}" for e, x in zip(ids, w)), tensors,
+                              {"parts": ids, "weights": w}, {})
+
+    def resume(self, prev):
+        """Continue a previous session: same locked target (same pairs), its candidates (saved deltas, or re-run
+        operator calls verified against the ledger within 2%) and their recorded evaluations. Budget starts fresh."""
+        verdict = json.load(open(sorted(glob.glob(os.path.join(prev, "verdict_*.json")))[-1]))
+        T = verdict["target"]
+        for f in glob.glob(os.path.join(prev, "pairs", "*.npz")):
+            q = os.path.join(self.log_dir, "pairs", os.path.basename(f))
+            if not os.path.exists(q):
+                os.symlink(os.path.abspath(f), q)
+        disc = sorted(glob.glob(os.path.join(self.log_dir, "pairs", f"{T['task']}_discovery_s*.npz")))
+        if disc:                                   # the original session's discovery set (make_pairs may use > 4 seeds)
+            self.pairs[(T["task"], "discovery")] = C.load_pairs(disc)
+        lock = self.declare_target(T["task"], T["phases"], T["category"], T["objective"], T["arm"], T.get("rationale", ""))
+        if "error" in lock:
+            return lock
+        ledger = [json.loads(l) for l in open(os.path.join(prev, "edits_ledger.jsonl"))]
+        status, cap = {}, self.lim
+        self.lim = {**cap, "candidate_edits": 10 ** 6}
+        self.round_cap = None
+        for r in [r for r in ledger if r["event"] == "candidate"]:
+            eid, pr, f = r["edit_id"], r.get("params") or {}, os.path.join(prev, "edits", f"{r['edit_id']}.npz")
+            if os.path.exists(f):
+                z = np.load(f)
+                ts, status[eid] = {k.replace("__", "."): z[k].astype(np.float64) for k in z.files}, "saved"
+            elif r["operator"] in ("response_allocation", "compose"):
+                status[eid] = "not rebuilt (no saved deltas)"
+                continue
+            else:
+                res = self.edit(r["operator"], r["where"], **{k: pr.get(k) for k in ("strength", "k", "protect_tol", "ridge")})
+                close = lambda g, w: bool(g) and all(abs((g.get(k) or 0) - (w.get(k) or 0)) <= 0.02 * max(abs(w.get(k) or 0), 1e-3)
+                                                     for k in ("target_ratio", "protected_ratio", "normal_drift_rms"))
+                got = res.get("heldout_discovery") or {}
+                ok = close(got, r.get("heldout_discovery") or {}) and close(res.get("fit_on_calibration") or {},
+                                                                            r.get("fit_on_calibration") or {})
+                new = res.get("edit_id") or res.get("duplicate_of")
+                ts = self.edits.pop(new)["tensors"] if new in self.edits and ok else None
+                status[eid] = "rebuilt, metrics match ledger" if ts is not None else f"not reproducible ({json.dumps(got)})"
+                if ts is None:
+                    continue
+            self.edits[eid] = {"tensors": ts, "operator": r["operator"], "where": r["where"], "params": pr,
+                               "discovery": r.get("heldout_discovery"), "from_session": os.path.basename(prev.rstrip("/"))}
+            ev = [x for x in ledger if x["event"] == "evaluation" and x.get("edit_id") == eid]
+            if ev:
+                self.edits[eid]["evaluation"] = {k: v for k, v in ev[-1].items() if k not in ("event", "target")}
+        self.lim, self.budget = cap, {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
+        self._ledger({"event": "resumed", "from": os.path.basename(prev.rstrip("/")), "candidates": status})
+        return {"locked": self.target, "candidates": status}
 
     def list_candidates(self):
         return {k: {"operator": v["operator"], "where": v["where"], "evaluated": "evaluation" in v} for k, v in self.edits.items()}
@@ -671,7 +720,16 @@ class Lab:
         self._ledger({"event": "evaluation", **res})
         return res
 
-    def _closed_loop(self, edit_id, n=16, hold=None):
+    def confirm(self, edit_id, n=16):
+        """Sealed final-test closed loop, once, for an edit accepted on development validation (never agent-visible)."""
+        e = self.edits[edit_id]
+        if "final_test" in e:
+            return e["final_test"]
+        e["final_test"] = self._closed_loop(edit_id, n=n, split="final_test")
+        self._ledger({"event": "final_test", "edit_id": edit_id, **e["final_test"]})
+        return e["final_test"]
+
+    def _closed_loop(self, edit_id, n=16, hold=None, split="validation"):
         """Save the edited copy, reload it independently, run paired development-validation rollouts (nominal and a
         hold of each arm at the target phase entry) for original and edited policies. G1.2: per-seed outcomes are
         averaged over replicates on non-reproducible platforms; the paired-median effect needs a CI excluding 0."""
@@ -690,15 +748,30 @@ class Lab:
                                                "where": e["where"], "params": e["params"], "tensors": list(e["tensors"])})
         pols = {"original": P.load(ck, "act"), "edited": P.load(out_dir, "act")}
         trig = "start" if min(T["phases"]) == 0 else f"stage:{min(T['phases'])}"
-        env, rows = self._envr(T["task"]), []
-        for s in self._seeds("validation", n):
+        env = self._envr(T["task"])
+        rows = self._cl_rows(D, pols, T, self._seeds(split, n), reps, hold, hor, trig, env)
+        res = self._cl_score(rows, T, c, reps)
+        ext = c.get("extend_seeds_to")
+        if ext and not res["accept"] and not res["effect_resolved"] and res["relative_effect"] is not None \
+                and res["relative_effect"] >= res["threshold"] and n < ext:   # G1.3: resolve, never re-roll
+            rows += self._cl_rows(D, pols, T, self._seeds(split, ext)[n:], reps, hold, hor, trig, env)
+            res = {**self._cl_score(rows, T, c, reps), "extended_from_seeds": n}
+        with open(os.path.join(self.log_dir, f"closed_loop_{edit_id}{'' if split == 'validation' else '_' + split}.jsonl"), "w") as f:
+            f.writelines(json.dumps(x) + "\n" for x in rows)
+        return {"split": split, "edited_checkpoint_sha256": rec["edited_sha256"], **res}
+
+    def _cl_rows(self, D, pols, T, seeds, reps, hold, hor, trig, env):
+        rows = []
+        for s in seeds:
             r = {"seed": s}
             for name, (p, a, b) in pols.items():
                 succ, inh, hs = [], {arm: [] for arm in OTHER}, {arm: [] for arm in OTHER}
+                tsucc = []
                 for _ in range(reps):
                     sham = D.rollout(p, a, b, T["task"], s, env=env, horizon=hor)
                     t0 = self._t0(sham, trig)
                     succ.append(bool(sham["success"]))
+                    tsucc += [next(i for i, g in enumerate(sham["gt"]) if g["success"])] if sham["success"] else []
                     for arm in OTHER:
                         if t0 is None:
                             continue
@@ -710,12 +783,14 @@ class Lab:
                         if ts is not None and th is not None and ks == kh:
                             inh[arm].append((th - ts) / hold)
                 r[f"{name}_success"] = float(np.mean(succ))
+                r[f"{name}_t_success"] = float(np.mean(tsucc)) if tsucc else None
                 for arm in OTHER:
                     r[f"{name}_{arm}"] = float(np.mean(inh[arm])) if inh[arm] else None
                     r[f"{name}_{arm}_held_success"] = float(np.mean(hs[arm])) if hs[arm] else None
             rows.append(r)
-        with open(os.path.join(self.log_dir, f"closed_loop_{edit_id}.jsonl"), "w") as f:
-            f.writelines(json.dumps(x) + "\n" for x in rows)
+        return rows
+
+    def _cl_score(self, rows, T, c, reps):
         pair = lambda arm: [(x[f"original_{arm}"], x[f"edited_{arm}"]) for x in rows
                             if x[f"original_{arm}"] is not None and x[f"edited_{arm}"] is not None]
         tgt, unt = pair(T["arm"]), pair(OTHER[T["arm"]])
@@ -737,10 +812,15 @@ class Lab:
         unt_change = float(np.median([e2 - o for o, e2 in unt])) if unt else 0.0
         drop = (sum(x["original_success"] for x in rows) - sum(x["edited_success"] for x in rows)) / max(len(rows), 1)
         resolved = bool(lo > 0) if "ci_level" in c else True
-        accept = bool(effect >= need and resolved
+        ts = [x["edited_t_success"] / x["original_t_success"] for x in rows
+              if x.get("original_t_success") and x.get("edited_t_success") is not None]
+        slow = float(np.median(ts)) if ts else None          # G1.3: event-dependent response, not generic slowing
+        slow_ok = "nominal_slowdown_max" not in c or slow is None or slow <= 1 + c["nominal_slowdown_max"]
+        accept = bool(effect >= need and resolved and slow_ok
                       and (T["objective"] != "suppress" or unt_change <= c["untargeted_increase_max"])
                       and drop <= c["nominal_success_drop_max"])
-        return {"n_seeds": len(rows), "replicates": reps, "edited_checkpoint_sha256": rec["edited_sha256"],
+        return {"n_seeds": len(rows), "replicates": reps, "threshold": need, "nominal_time_ratio_median": _r(slow),
+                "slowdown_ok": bool(slow_ok),
                 "statistic": "inheritance paired median (relative)" if T["objective"] == "suppress" else
                              "held-condition success, paired mean gain (absolute)",
                 "n_pairs_target": len(d), "original_level": _r(mo), "paired_change_desired_direction": _r(md),
