@@ -545,6 +545,13 @@ class Lab:
         ip = [i for i, m in enumerate(meta) if m["phase"] == "carry" or m["lagging_arm"] != T["arm"]]
         if not it:
             return {"error": "no calibration pairs in the target phases for this arm"}
+        try:
+            return self._edit(operator, tensor, s, sign, pol, meta, A, it, ip, k, protect_tol, ridge)
+        except np.linalg.LinAlgError as err:          # e.g. inputs identically zero at this tensor (decoder query)
+            self._ledger({"event": "refused_numerical", "operator": operator, "where": tensor, "error": str(err)})
+            return {"error": f"operator is numerically undefined at this tensor ({err}); not registered, budget not charged"}
+
+    def _edit(self, operator, tensor, s, sign, pol, meta, A, it, ip, k, protect_tol, ridge):
         allp = list(range(len(meta)))
         Kt = AL.layer_inputs(pol, A, it, "cf", tensor) - AL.layer_inputs(pol, A, it, "base", tensor)
         Kp = AL.layer_inputs(pol, A, ip, "cf", tensor) - AL.layer_inputs(pol, A, ip, "base", tensor)

@@ -91,7 +91,7 @@ def emmet(W, rows, U, V_rows, K0, ridge=1e-3):
     """Equality-constrained batched edit on key directions U (d x r): (W + dW)[rows] U = V_rows exactly
     (up to the ridge on C0), minimising the preservation error ||dW K0||."""
     C0 = K0 @ K0.T / max(K0.shape[1], 1)
-    C0 = C0 + ridge * np.trace(C0) / C0.shape[0] * np.eye(C0.shape[0])
+    C0 = C0 + ridge * max(np.trace(C0) / C0.shape[0], 1e-8) * np.eye(C0.shape[0])   # floor: all-zero keys
     Ci_U = np.linalg.solve(C0, U)
     M = U.T @ Ci_U
     dW_rows = (V_rows - W[rows] @ U) @ np.linalg.solve(M, Ci_U.T)
