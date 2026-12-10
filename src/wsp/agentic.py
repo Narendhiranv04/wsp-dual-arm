@@ -463,6 +463,11 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
         notes[step], usage[step] = (text or "")[:3000], dict(used)
         if role == "evaluator":
             prev_eval = step
+            eid = next((e for e in sorted(case.edits, key=len, reverse=True) if e in (text or "")), None)
+            if eid and "evaluation" not in case.edits[eid]:   # verdicts must come from the deterministic evaluator
+                res = case.evaluate_candidate(eid, closed_loop=False)
+                s._log("harness_evaluation", {"reason": "evaluator role did not call evaluate_candidate", "result": res})
+                notes[step] += "\n[harness] deterministic offline evaluation: " + json.dumps(res["offline_pass"])
     verdict = {k: v.get("evaluation") for k, v in case.edits.items()}
     with open(os.path.join(log_dir, f"verdict_{backend}.json"), "w") as f:
         json.dump({"notes": notes, "usage": usage, "edits": {k: {kk: vv for kk, vv in v.items() if kk not in ("dW", "db")}
