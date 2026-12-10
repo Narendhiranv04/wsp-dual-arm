@@ -642,7 +642,7 @@ class Lab:
         if W is not None:
             out["rel_fro_norm"] = _r(np.linalg.norm(dW) / np.linalg.norm(W))
         self.edits[eid]["discovery"] = out["heldout_discovery"]
-        self._ledger({"event": "candidate", **{k: v for k, v in out.items()}})
+        self._ledger({"event": "rebuilt" if getattr(self, "_rebuilding", False) else "candidate", **out})
         return out
 
     def compose(self, edit_ids, weights=None):
@@ -680,7 +680,7 @@ class Lab:
         ledger = [json.loads(l) for l in open(os.path.join(prev, "edits_ledger.jsonl"))]
         status, cap = {}, self.lim
         self.lim = {**cap, "candidate_edits": 10 ** 6}
-        self.round_cap = None
+        self.round_cap, self._rebuilding = None, True
         for r in [r for r in ledger if r["event"] == "candidate"]:
             eid, pr, f = r["edit_id"], r.get("params") or {}, os.path.join(prev, "edits", f"{r['edit_id']}.npz")
             if os.path.exists(f):
@@ -706,7 +706,7 @@ class Lab:
             ev = [x for x in ledger if x["event"] == "evaluation" and x.get("edit_id") == eid]
             if ev:
                 self.edits[eid]["evaluation"] = {k: v for k, v in ev[-1].items() if k not in ("event", "target")}
-        self.lim, self.budget = cap, {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
+        self.lim, self.budget, self._rebuilding = cap, {"candidate_edits": 0, "closed_loop": 0, "probes": 0}, False
         self._ledger({"event": "resumed", "from": os.path.basename(prev.rstrip("/")), "candidates": status})
         return {"locked": self.target, "candidates": status}
 

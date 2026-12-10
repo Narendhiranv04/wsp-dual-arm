@@ -113,6 +113,11 @@ def agents(sessions):
                 seen.append({"role": r["role"], "tool": r["name"], "result": str(r.get("result"))[:300]})
             if r.get("kind") == "tool" and r.get("name") in ("edit", "allocate"):
                 res = r.get("result") or {}
+                if isinstance(res, str):
+                    try:
+                        res = json.loads(res)
+                    except ValueError:
+                        res = {}
                 edits.append({"where": res.get("where") if isinstance(res, dict) else None, "after_probes": len(seen)})
         out[os.path.basename(s.rstrip("/"))] = {"edits": edits, "localization_evidence": seen}
     return out

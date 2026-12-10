@@ -13,7 +13,9 @@ import urllib.error
 import urllib.request
 
 BACKENDS = {
-    "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None},
+    "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None,
+                 # output cap only (decoding unchanged): a greedy 19k-token runaway held the single slot (2026-12-10)
+                 "sampling": {"max_tokens": 8192}},
     "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None,
                # greedy decoding loops in Qwen3 thinking mode (measured: 15k-token runaway); Qwen's recommended
                # thinking-mode sampling with a fixed seed (reproducible with one llama.cpp slot), bounded output
@@ -157,6 +159,11 @@ class Session:
             msg = resp["choices"][0]["message"]
             self._log("assistant", {"message": msg, "usage": u})
             calls = msg.get("tool_calls") or []
+            if resp["choices"][0].get("finish_reason") == "length" and not calls:   # truncated: not a final answer
+                self.used["truncated"] = self.used.get("truncated", 0) + 1
+                self.messages.append({"role": "user", "content": "Your previous reply hit the output limit and was "
+                                      "discarded. Reason briefly, then call one tool or return the final JSON."})
+                continue
             self.messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
             if not calls:
                 return msg.get("content"), self.used

@@ -50,7 +50,8 @@ SPECS = {
                           "items": I}, "cause": {"enum": LB.CAUSES}, "reason": S, "evidence": S},
                           ["task", "phases", "cause", "reason"]),
     "patch": ("Activation patching on discovery pairs: share of the target and protected contrasts carried by one "
-              "site (optionally one encoder token group).", {"layer": SITE, "arm": ARM, "tokens": TOK, "task": TASK,
+              "site (optionally one encoder token group). Patching ALL tokens of a layer on the residual path "
+              "carries the whole contrast (1.0) by construction; token groups and linear2 sites are informative.", {"layer": SITE, "arm": ARM, "tokens": TOK, "task": TASK,
               "phases": {"type": "array", "items": I}}, ["layer", "arm"]),
     "subspace": ("Feature-subspace overlap of target vs protected contrasts at a site/token group: principal cosines, "
                  "energy outside protected and normal subspaces.", {"layer": SITE, "arm": ARM, "tokens": TOK, "k": I,
