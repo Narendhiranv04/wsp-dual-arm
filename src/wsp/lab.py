@@ -705,8 +705,9 @@ class Lab:
                 got = res.get("heldout_discovery") or {}
                 ok = close(got, r.get("heldout_discovery") or {}) and close(res.get("fit_on_calibration") or {},
                                                                             r.get("fit_on_calibration") or {})
-                new = res.get("edit_id") or res.get("duplicate_of")
-                ts = self.edits.pop(new)["tensors"] if new in self.edits and ok else None
+                new = res.get("edit_id")                      # never keep an unverified rebuild registered
+                popped = self.edits.pop(new) if new in self.edits else None
+                ts = popped["tensors"] if popped is not None and ok else None
                 status[eid] = "rebuilt, metrics match ledger" if ts is not None else f"not reproducible ({json.dumps(got)})"
                 if ts is None:
                     continue
