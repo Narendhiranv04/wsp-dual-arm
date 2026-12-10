@@ -93,7 +93,11 @@ def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), ho
 
 def replay(pol, tokens, pos, horizon=30, batch=64):
     """Exact ACT forward from stored encoder input tokens [n, S, D] (+ pos [S, D]): normalized actions [n, T, A].
-    The decoder input is all zeros, so observations reach the actions only through these tokens."""
+    The decoder input is all zeros, so observations reach the actions only through these tokens.
+    pi0.5: tokens = stored sample ids, pos = pi05.Store (fixed-noise replay of the action expert)."""
+    from . import pi05 as PI
+    if PI.is_pi05(pol):
+        return PI.replay(pol, tokens, pos, batch=min(batch, 16))
     m, out = pol.model, []
     dev = next(pol.parameters()).device
     pe = torch.as_tensor(pos, dtype=torch.float32, device=dev)[:, None]

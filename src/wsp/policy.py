@@ -19,6 +19,9 @@ def deterministic():
 
 
 def load(path, kind, device="cuda"):
+    if kind == "pi05":                                   # eager (no torch.compile): exact, reproducible replay
+        from .pi05 import load as load_pi05
+        return load_pi05(path, device)
     from lerobot.policies.factory import get_policy_class, make_pre_post_processors
     deterministic()
     pol = get_policy_class(kind).from_pretrained(path)

@@ -40,7 +40,13 @@ SPECS = {
                        "unless every split has >= 8 target pairs (that delayed arm at those stages) and >= 8 protected "
                        "pairs; the refusal lists the available counts. Once locked it cannot be changed.", {"task": TASK, "phases": {"type": "array", "items": I},
                        "category": {"enum": ["C1", "C2", "C3", "C4", "C5", "C6"]}, "objective": {"enum": ["suppress", "strengthen"]},
-                       "arm": ARM, "rationale": S}, ["task", "phases", "category", "objective", "arm"]),
+                       "arm": ARM, "rationale": S, "cause": {"enum": LB.CAUSES, "description": "causal class of the "
+                       "coordination failure you established"}}, ["task", "phases", "category", "objective", "arm"]),
+    "report_unsuitable": ("Record a failure you judge NOT suitable for weight editing (e.g. executor or physical "
+                          "coupling, missing competence, chunking/latency), with its causal class and evidence. Does "
+                          "not lock a target; you may still lock another one.", {"task": TASK, "phases": {"type": "array",
+                          "items": I}, "cause": {"enum": LB.CAUSES}, "reason": S, "evidence": S},
+                          ["task", "phases", "cause", "reason"]),
     "patch": ("Activation patching on discovery pairs: share of the target and protected contrasts carried by one "
               "site (optionally one encoder token group).", {"layer": SITE, "arm": ARM, "tokens": TOK, "task": TASK,
               "phases": {"type": "array", "items": I}}, ["layer", "arm"]),
@@ -74,7 +80,7 @@ SPECS = {
 ROLE_TOOLS = {
     "analyst": ["list_tasks", "inspect_policy", "inspect_tensor", "baseline"],
     "investigator": ["list_tasks", "baseline", "intervene", "necessity", "make_pairs", "patch", "subspace",
-                     "phase_probe", "declare_target"],
+                     "phase_probe", "report_unsuitable", "declare_target"],
     "programmer": ["inspect_tensor", "patch", "subspace", "phase_probe", "ablate_subspace", "edit", "allocate",
                    "compose", "list_candidates"],
     "evaluator": ["list_candidates", "evaluate"],

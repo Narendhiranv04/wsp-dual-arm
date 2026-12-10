@@ -130,3 +130,37 @@ Re-running the E04 closed loop (same seeds, same saved checkpoint) gave original
 Noise floor (unedited spring_door ACT, door arm held 2 s at stage 1, validation seeds 300-315): median inheritance over five runs −0.05, 0.35, 0.55 (three replicates) and 0.48, −0.03 (the two E04 original-policy runs); nominal success 3-5/16; 3/16 seeds flip success between replicates. G1.2: per-seed outcomes are averaged over replicates (DuoBench 3, ALOHA 1 since its rollouts are bit-identical), the paired statistic needs a 95% bootstrap CI excluding 0, and for strengthen objectives the closed-loop metric is success with the delayed arm held (paired mean gain ≥ 0.25 absolute) because inheritance is undefined when the unedited policy fails under the hold (ALOHA giver hold: 0/9). Suppress objectives keep the relative paired-median inheritance reduction (≥ 25%). Nominal success may not fall by more than 10 points. Refinement rounds now continue while no edit is accepted and candidate budget remains (previously they required the evaluator to write "refine"; one session stopped after 4 of 10 candidates).
 
 Sessions so far (Qwen3.8-27B): DuoBench spring_door stage 1 C4 (G1): 10 candidates, E04 passed offline and failed closed loop, 0 accepted; ALOHA transfer_cube phase 2 C2 (G1): 8 candidates, 0 accepted (head edits co-amplify the protected contrast, separable internal sites are inert); ALOHA (G1.1): 4 candidates, 0 accepted (every edit lowered waiting except E01, which failed protection and drift). Two further runs were aborted for harness defects (context loss at the lock step; an unmeasurable target) and are kept.
+
+### Protocol G1.3 and framework changes (2026-12-10, owner priorities 1-10)
+- **Allocation fix.** Per-tensor norm caps were applied after the least-squares solve by shrinking each tensor, which
+  voided the optimum; the reported linear prediction (e.g. 1.82) referred to the uncapped edit. Caps are now
+  constraints (group ridge), and the prediction refers to the applied edit (re-run of the GPT-OSS E03 call: linear
+  1.047, measured 1.045). On ALOHA transfer_cube [2] the uncapped solution needs 2-4x the tensor norm: allocation in
+  its rank-one direction basis is norm-inefficient here (method audit pending, `python -m wsp.audit methods`).
+- **Resume, composition, feedback.** `g1 --resume <session>` inherits the locked target, pairs and candidates (saved
+  deltas, or re-run operator calls verified against the ledger on discovery and calibration within 2%; E01-E07 of
+  `aloha_llamacpp_g12_v1` all verified). `compose` takes agent-chosen weights in [-2, 2] and is budgeted. The
+  programmer sees each candidate's numbers and per-criterion flags instead of pass/fail only.
+- **G1.3 criteria (pre-registered before any ALOHA candidate passed offline):** nominal time-to-success of the
+  edited policy <= 1.10x the original (an event-dependent response, not a generic slow-down); an unresolved CI with
+  the point effect at threshold extends the same split once to 32 seeds; an accepted edit receives one sealed
+  final-test closed loop; every closed loop verifies that only edited tensors differ and that buffers
+  (normalisation), non-weight checkpoint files, executor settings and physics options are identical.
+- **Agent outputs.** `declare_target` carries a causal class; `report_unsuitable` records failures the agent judges
+  not editable (executor/physical coupling, missing competence, chunking/latency) without locking.
+
+### Scientific requirements for the complete PoC (owner, 2026-12-10) and status
+| # | Requirement | Status |
+|---|---|---|
+| 1 | Dynamics, kinematics, gains, physics, normalisation, observation interfaces identical original vs edited; logged | implemented (closed-loop invariance record); DuoBench physics options pending |
+| 2 | Weight edits distinguished from arm holds, observation counterfactuals, executor changes, physical perturbations | by construction (holds and counterfactuals are diagnostics; edits are the only policy change); to be labelled in reports |
+| 3 | Chunking, temporal aggregation, replanning frequency, reaction latency as causes | pending (planned: re-plan-frequency probe as a diagnostic tool) |
+| 4 | Cooperative task-space metrics: absolute motion, relative SE(3) pose, object stability, role-dependent progress; forces only if reliable | pending |
+| 5 | Gains not explained by speed changes, stationary arms or degraded progress | partial (G1.3 slowdown, nominal success drop); progress metrics pending |
+| 6 | Causal taxonomy (perception ... context selection) | implemented as controlled vocabulary (`CAUSES`) |
+| 7 | Agents may declare failures unsuitable for editing | implemented (`report_unsuitable`) |
+| 8 | Observability, representability, editability, selectivity, generalisation, composability as explicit limitations | partial (site audit measures representability/selectivity) |
+| 9 | Adaptive operator selection and allocation vs matched baselines; limited no-agent ablation | in progress (`wsp.audit methods`; no-agent ablation pending) |
+| 10 | Dedicated C5/C6 experiments; repair is not emergence | pending (after the first accepted edit) |
+| 11 | Replicate-aware statistics, effect sizes, preservation, untouched final scenes, selection bias, session variability | partial (G1.2/G1.3; final-test confirmation; selection-bias accounting pending) |
+| 12 | No dynamics randomisation in the primary PoC; RoboTwin-Phys optional held-out robustness later | noted |

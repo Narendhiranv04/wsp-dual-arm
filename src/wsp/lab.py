@@ -18,7 +18,7 @@ from collections import Counter
 import numpy as np
 import yaml
 
-from . import allocate as AL, contrast as C, operators as O
+from . import allocate as AL, contrast as C, operators as O, pi05 as PI
 from .edit import contrast_edit
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +36,8 @@ TASKS = {**{k: {**v, "platform": "duobench"} for k, v in _REG["duobench"].items(
 TASKS = {k: v for k, v in TASKS.items() if v["platform"] in os.environ.get("WSP_PLATFORMS", "duobench").split(",")}
 OBJ, SPLITS = _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
 HZ, OTHER = 30, {"left": "right", "right": "left"}
+CAUSES = ["perception", "representation", "attention", "feature_entanglement", "temporal_abstraction",
+          "action_generation", "physical_coupling", "executor_coupling", "missing_competence", "context_selection"]
 MIN_PAIRS = 8   # target and protected pairs required in every split before a target can be locked
 ALLOWED = {"suppress": {"C1"}, "strengthen": {"C2", "C3", "C4", "C5", "C6"}}
 COMPAT = ([f"model.encoder.layers.{i}.{x}" for i in range(4) for x in ("linear1", "linear2", "self_attn.value")]
@@ -44,6 +46,10 @@ COMPAT = ([f"model.encoder.layers.{i}.{x}" for i in range(4) for x in ("linear1"
 SITES = [f"model.encoder.layers.{i}" for i in range(4)] + [f"model.encoder.layers.{i}.linear2" for i in range(4)] + [
     "model.decoder.layers.0", "model.decoder.layers.0.linear2", "model.action_head"]
 OPERATORS = ["protected_contrast", "alphaedit", "memit", "emmet", "rank_one", "leace", "project_out", "neuron"]
+KIND = os.environ.get("WSP_POLICY", "act")      # policy family edited in this session: act | pi05 (src/wsp/pi05.py)
+ALLOC = AL.ALL_GROUPS
+if KIND == "pi05":
+    COMPAT, SITES, ALLOC = PI.COMPAT, PI.SITES, PI.COMPAT
 
 
 def _cached(fn):
@@ -79,7 +85,7 @@ class Lab:
         self.target, self.pairs, self.edits, self.records = None, {}, {}, []
         self.lim = OBJ["budgets"]
         self.budget = {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
-        self.round_cap, self._task = None, None
+        self.round_cap, self._task, self.kind = None, None, KIND
 
     # ----- infrastructure -------------------------------------------------------------------------------------
     @staticmethod
@@ -91,14 +97,15 @@ class Lab:
     def _hz(self, task):
         return getattr(self._plat(task), "HZ", HZ)
 
-    def _horizon(self, task, kind="act"):
-        return 50 if kind == "pi05" else getattr(self._plat(task), "HORIZON", 30)
+    def _horizon(self, task, kind=None):
+        return 50 if (kind or self.kind) == "pi05" else getattr(self._plat(task), "HORIZON", 30)
 
     def _groups(self, task=None):
         task = task or (self.target or {}).get("task") or self._task
         return getattr(self._plat(task), "TOKEN_GROUPS", AL.TOKEN_GROUPS) if task else AL.TOKEN_GROUPS
 
-    def _policy(self, task, kind="act"):
+    def _policy(self, task, kind=None):
+        kind = kind or self.kind
         if (task, kind) not in self._pol:
             from . import policy as P
             d = TASKS[task]["policies"].get(kind)
@@ -114,7 +121,8 @@ class Lab:
             self._env[task] = self._plat(task).make_env(task)
         return self._env[task]
 
-    def _sham_run(self, task, seed, kind="act"):
+    def _sham_run(self, task, seed, kind=None):
+        kind = kind or self.kind
         if (task, kind, seed) not in self._sham:
             pol, pre, post = self._policy(task, kind)
             r = self._plat(task).rollout(pol, pre, post, task, seed, env=self._envr(task), horizon=self._horizon(task, kind))
@@ -156,6 +164,8 @@ class Lab:
     # ----- inspection -----------------------------------------------------------------------------------------
     def inspect_policy(self, task):
         pol = self._policy(task)[0]
+        if PI.is_pi05(pol):
+            return {**PI.describe(pol, TASKS[task]["platform"], self._hz(task)), "operators": OPERATORS}
         cfg, P = pol.config, dict(pol.named_parameters())
         dof = "0..6" if TASKS[task]["platform"] == "duobench" else "0..5"
         return {"type": "ACT (LeRobot)", "platform": TASKS[task]["platform"], "control_hz": self._hz(task),
@@ -187,12 +197,13 @@ class Lab:
     # ----- task selection and behavioural diagnosis ----------------------------------------------------------
     def list_tasks(self):
         return {t: {"phases": v["phases"], "admission": v.get("admission"), "policies": list(v["policies"]),
-                    "editable": "act"} for t, v in TASKS.items()}
+                    "editable": self.kind} for t, v in TASKS.items()}
 
     @_cached
-    def baseline(self, task, n=10, policy="act"):
+    def baseline(self, task, n=10, policy=None):
         if (e := self._probe_ok(task)):
             return e
+        policy = policy or self.kind
         hz = self._hz(task)
         runs = {s: self._sham_run(task, s, policy) for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"]))}
         ev = {s: self._events(r) for s, r in runs.items()}
@@ -206,7 +217,7 @@ class Lab:
                 "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
 
     @_cached
-    def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy="act"):
+    def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy=None):
         """Hold one arm (joints + gripper frozen at its last command) for duration_s from the trigger; report the
         other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham."""
         if (e := self._probe_ok(task)):
@@ -268,10 +279,19 @@ class Lab:
         for s in range(a, b):
             if len(files) >= n:
                 break
-            f = os.path.join(self.log_dir, "pairs", f"{task}_{split}_s{s}.npz")
+            f = os.path.join(self.log_dir, "pairs", f"{task}_{'' if self.kind == 'act' else self.kind + '_'}{split}_s{s}.npz")
             if not os.path.exists(f):
                 sham = D.rollout(pol, pre, post, task, s, env=self._envr(task), horizon=self._horizon(task))
                 if not sham["success"]:
+                    continue
+                if self.kind == "pi05":                 # stored exact inputs + sample ids (fixed-noise replay)
+                    meta, smp = PI.build_pairs(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"], D,
+                                               lags=(hz, 2 * hz), horizon=self._horizon(task), attribution=attribution,
+                                               stages=stages)
+                    if meta:
+                        PI.save_pairs(f, meta, smp, ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows")
+                                      + tuple(k for k in meta[0] if k.startswith("attr_")))
+                        files.append(f)
                     continue
                 pairs = C.build(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"],
                                 attribution=attribution, stages=stages, D=D, lags=(hz, 2 * hz))
@@ -283,7 +303,7 @@ class Lab:
                                     base_tok=np.stack([p["base_act"]["tokens"] for p in pairs]),
                                     cf_tok=np.stack([p["cf_act"]["tokens"] for p in pairs]), pos=pairs[0]["base_act"]["pos"])
             files.append(f)
-        return C.load_pairs(files)
+        return PI.load_pairs(files, self._horizon(task)) if self.kind == "pi05" else C.load_pairs(files)
 
     @_cached
     def make_pairs(self, task, n=4):
@@ -307,12 +327,23 @@ class Lab:
                               "attribution = response when only that input of the counterfactual is patched in"}
 
     # ----- target lock ----------------------------------------------------------------------------------------
-    def declare_target(self, task, phases, category, objective, arm, rationale=""):
+    def report_unsuitable(self, task, phases, cause, reason, evidence=""):
+        """Record a failure the agent judges unsuitable for weight editing (e.g. executor coupling, physical
+        coupling, missing competence), with its causal class and evidence. Does not lock a target."""
+        if cause not in CAUSES:
+            return {"error": f"cause must be one of {CAUSES}"}
+        row = {"event": "unsuitable_for_editing", "task": task, "phases": phases, "cause": cause, "reason": reason,
+               "evidence": evidence}
+        self.records.append(row)
+        self._ledger(row)
+        return {"recorded": row}
+
+    def declare_target(self, task, phases, category, objective, arm, rationale="", cause=None):
         """Lock ONE target for the session (cannot be changed). Builds calibration and development-validation pairs."""
         if self.target is not None:
             return {"error": "target already locked", "target": self.target}
-        if task not in TASKS or "act" not in TASKS[task]["policies"]:
-            return {"error": "task has no admitted editable (ACT) checkpoint"}
+        if task not in TASKS or self.kind not in TASKS[task]["policies"]:
+            return {"error": f"task has no admitted editable ({self.kind}) checkpoint"}
         reg = TASKS[task]["phases"]
         phases = [int(p) for p in (phases if isinstance(phases, list) else [phases])]
         if not phases or any(p not in reg for p in phases):
@@ -325,6 +356,7 @@ class Lab:
             return {"error": "arm: left | right (the intervened arm)"}
         self.target = {"task": task, "phases": phases, "category": category, "objective": objective, "arm": arm,
                        "protected_phases": [p for p in reg if p not in phases], "rationale": rationale,
+                       "cause": cause if cause in CAUSES else None,
                        "criteria": {**OBJ[objective], "closed_loop": OBJ["closed_loop"]},
                        "phase_status": {p: reg[p]["status"] for p in phases}}
         target, self.target = self.target, None          # locked only if every split can measure the target
@@ -382,6 +414,8 @@ class Lab:
         h = mod.register_forward_hook(lambda m, a, o: keep.append(first(o).detach().double().cpu().numpy()))
         C.replay(pol, A[f"{which}_tok"][idx], A["pos"], batch=max(len(idx), 1))
         h.remove()
+        if PI.is_pi05(pol):
+            return PI.site_columns(keep, pol.config.num_inference_steps)
         X = keep[0]
         if layer == "model.action_head":
             X = X.transpose(2, 0, 1)[:, :, :30]
@@ -481,7 +515,7 @@ class Lab:
             return {"error": "declare_target first"}
         if tensor not in COMPAT or operator not in OPERATORS:
             return {"error": f"tensor must be one of {COMPAT}; operator one of {OPERATORS}"}
-        if operator == "neuron" and not (tensor.endswith("linear2") or tensor == "model.action_head"):
+        if operator == "neuron" and not (tensor.endswith(("linear2",) + PI.NEURON_OK) or tensor == "model.action_head"):
             return {"error": "neuron programming applies to tensors whose inputs are hidden units (linear2, action_head)"}
         if not self._cap_ok():
             return {"error": "candidate-edit budget for this round exhausted"}
@@ -502,7 +536,7 @@ class Lab:
         P = dict(pol.named_parameters())
         bname = pname.replace("in_proj_weight", "in_proj_bias") if ".value" in tensor else f"{tensor}.bias"
         b = P[bname].detach().double().cpu().numpy()[rs] if bname in P else np.zeros(W.shape[0])
-        rows = np.array(meta[it[0]]["other_rows"]) if tensor == "model.action_head" else np.arange(W.shape[0])
+        rows = np.array(meta[it[0]]["other_rows"]) if tensor in ("model.action_head", PI.HEAD) else np.arange(W.shape[0])
         K0 = np.hstack([Kb, Kp])
         tol, rg = (1e-3 if protect_tol is None else float(protect_tol)), (0.0 if ridge is None else float(ridge))
         R = sign * s * (W[rows] @ Kt)
@@ -548,9 +582,9 @@ class Lab:
         preservation-penalised least squares, per-tensor norm caps)."""
         if self.target is None:
             return {"error": "declare_target first"}
-        groups = [g for g in tensors if g in AL.ALL_GROUPS]
+        groups = [g for g in tensors if g in ALLOC]
         if not groups or len(groups) != len(tensors):
-            return {"error": f"tensors must be a subset of {AL.ALL_GROUPS}"}
+            return {"error": f"tensors must be a subset of {ALLOC}"}
         if not self._cap_ok():
             return {"error": "candidate-edit budget for this round exhausted"}
         T = self.target
@@ -739,16 +773,19 @@ class Lab:
         hold = hold if hold is not None else 2 * hz
         c = T["criteria"]["closed_loop"]
         reps = int((c.get("replicates") or {}).get(TASKS[T["task"]]["platform"], 1))
-        ck = os.path.join(ROOT, "models", TASKS[T["task"]]["policies"]["act"])
-        pol = P.load(ck, "act")[0]
+        ck = os.path.join(ROOT, "models", TASKS[T["task"]]["policies"][self.kind])
+        big = self.kind == "pi05"                       # pi0.5: edited copy built on CPU, one GPU original (memory)
+        pol = P.load(ck, self.kind, device="cpu" if big else "cuda")[0]
         for nme, d in e["tensors"].items():
             P.write_tensor(pol, nme, d)
         out_dir = os.path.join(ROOT, "models", "edited", f"g1_{T['task']}_{os.path.basename(self.log_dir)}_{edit_id}")
         rec = P.save_edited(pol, ck, out_dir, {"edit_id": edit_id, "target": T, "operator": e["operator"],
                                                "where": e["where"], "params": e["params"], "tensors": list(e["tensors"])})
-        pols = {"original": P.load(ck, "act"), "edited": P.load(out_dir, "act")}
+        del pol
+        pols = {"original": self._policy(T["task"]) if big else P.load(ck, self.kind), "edited": P.load(out_dir, self.kind)}
         trig = "start" if min(T["phases"]) == 0 else f"stage:{min(T['phases'])}"
         env = self._envr(T["task"])
+        inv = self._invariance(ck, out_dir, pols, e, env, hor, hold)
         rows = self._cl_rows(D, pols, T, self._seeds(split, n), reps, hold, hor, trig, env)
         res = self._cl_score(rows, T, c, reps)
         ext = c.get("extend_seeds_to")
@@ -758,7 +795,28 @@ class Lab:
             res = {**self._cl_score(rows, T, c, reps), "extended_from_seeds": n}
         with open(os.path.join(self.log_dir, f"closed_loop_{edit_id}{'' if split == 'validation' else '_' + split}.jsonl"), "w") as f:
             f.writelines(json.dumps(x) + "\n" for x in rows)
-        return {"split": split, "edited_checkpoint_sha256": rec["edited_sha256"], **res}
+        res["accept"] = bool(res["accept"] and inv["ok"])
+        return {"split": split, "edited_checkpoint_sha256": rec["edited_sha256"], "invariance": inv, **res}
+
+    def _invariance(self, ck, out_dir, pols, e, env, hor, hold):
+        """Original and edited runs differ only in the edited weights: parameters outside the edit, buffers
+        (normalisation statistics), every non-weight checkpoint file, executor settings and physics options."""
+        from . import policy as P
+        (po, _, _), (pe, _, _) = pols["original"], pols["edited"]
+        changed = P.changed_params(po, pe)
+        bo, be = dict(po.named_buffers()), dict(pe.named_buffers())
+        bufs = [n for n in bo if n not in be or not bool((bo[n] == be[n]).all())]
+        files = [f for f in os.listdir(ck) if f != "model.safetensors" and os.path.isfile(os.path.join(ck, f))
+                 and P.sha256(os.path.join(ck, f)) != P.sha256(os.path.join(out_dir, f))]
+        u = getattr(env, "unwrapped", env)
+        phys = getattr(getattr(u, "_env", None), "physics", None)
+        opt = {k: float(getattr(phys.model.opt, k)) for k in ("timestep", "impratio")} if phys is not None else None
+        out = {"changed_tensors": changed, "outside_edit": sorted(set(changed) - set(e["tensors"])),
+               "buffers_differing": bufs, "config_files_differing": files, "physics_opt": opt,
+               "executor": {"control_hz": self._hz(self.target["task"]), "executed_chunk_steps": hor, "hold_steps": hold,
+                            "same_env_object_for_both": True}}
+        out["ok"] = not (out["outside_edit"] or bufs or files)
+        return out
 
     def _cl_rows(self, D, pols, T, seeds, reps, hold, hor, trig, env):
         rows = []
