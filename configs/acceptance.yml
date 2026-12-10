@@ -37,6 +37,11 @@ objectives:
     target_ratio_min: 1.25
     protected_ratio_range: [0.80, 1.25]
     normal_drift_rms_max: 0.05
+    # protocol G1.1 (fixed 2026-12-10 after the first G1 closed loop, before any G1.1 session; adds requirements,
+    # re-scores nothing): the response must be WAITING. wait = advance of the other arm's planned path (first to
+    # last executed step, joints) in the base minus in the counterfactual, mean over target pairs.
+    wait_original_min: 0.0              # the unedited policy must already respond by waiting (wait > 0)
+    wait_ratio_min: 1.25                # edited / original wait
   preserve_while_editing: {protected_ratio_range: [0.80, 1.25]}
   closed_loop:                          # development-validation seeds, paired with the unedited policy
     statistic: paired_median            # robust; chosen after the carry_pot outlier observation, before G1 edits

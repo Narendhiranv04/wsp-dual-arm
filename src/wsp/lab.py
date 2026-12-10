@@ -614,8 +614,17 @@ class Lab:
             den = np.concatenate([(c0[i] - b0[i])[:, meta[i]["other_rows"]].ravel() for i in sel] or [np.zeros(1)])
             return _r(np.linalg.norm(num) / max(np.linalg.norm(den), 1e-12)) if sel else None
         sel = lambda arm, ph: [i for i, m in enumerate(meta) if (arm is None or m["lagging_arm"] == arm) and m["phase"] == ph]
-        return {"target_ratio": ratio(sel(T["arm"], "approach")), "untargeted_direction_ratio": ratio(sel(OTHER[T["arm"]], "approach")),
-                "protected_ratio": ratio(sel(None, "carry")), "normal_drift_rms": _r(np.sqrt(np.mean((b1 - b0) ** 2)))}
+
+        def wait(b, c, it):   # G1.1: base minus counterfactual advance of the other arm's planned joint path
+            adv = lambda x, r: float(np.linalg.norm(x[-1, r] - x[0, r]))
+            return float(np.mean([adv(b[i], meta[i]["other_rows"][:-1]) - adv(c[i], meta[i]["other_rows"][:-1])
+                                  for i in it])) if it else None
+        it = sel(T["arm"], "approach")
+        w0, w1 = wait(b0, c0, it), wait(b1, c1, it)
+        return {"target_ratio": ratio(it), "untargeted_direction_ratio": ratio(sel(OTHER[T["arm"]], "approach")),
+                "protected_ratio": ratio(sel(None, "carry")), "normal_drift_rms": _r(np.sqrt(np.mean((b1 - b0) ** 2))),
+                "target_wait_original": _r(w0), "target_wait_edited": _r(w1),
+                "target_wait_ratio": _r(w1 / w0) if w0 not in (None, 0.0) else None}
 
     def _offline_pass(self, off):
         c, ok = self.target["criteria"], {}
@@ -624,6 +633,9 @@ class Lab:
             ok["untargeted"] = off["untargeted_direction_ratio"] is None or off["untargeted_direction_ratio"] <= c["untargeted_direction_ratio_max"]
         else:
             ok["target"] = off["target_ratio"] is not None and off["target_ratio"] >= c["target_ratio_min"]
+            if "wait_ratio_min" in c:                         # protocol G1.1
+                ok["waiting"] = bool(off["target_wait_original"] is not None and off["target_wait_original"] > c["wait_original_min"]
+                                     and off["target_wait_ratio"] is not None and off["target_wait_ratio"] >= c["wait_ratio_min"])
         lo, hi = c["protected_ratio_range"]
         ok["protected"] = off["protected_ratio"] is None or lo <= off["protected_ratio"] <= hi
         ok["drift"] = off["normal_drift_rms"] <= c["normal_drift_rms_max"]
