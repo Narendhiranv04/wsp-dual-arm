@@ -417,9 +417,34 @@ BRIEF = ("Research objective: find and selectively reorganize a learned coordina
          "acceptance criteria (fixed): " + json.dumps(CRIT))
 
 
-def run_case(backend, task, checkpoint, log_dir, port=8080):
-    """Sequential roles sharing a written claim log; returns the final evaluator verdict and usage per role."""
+def notebook(session_globs):
+    """Protocol v5 lab notebook: earlier sessions' candidate edits with their discovery-split numbers only
+    (validation results never leave the evaluator). One compact line per candidate."""
+    rows, seen = [], set()
+    for r in _jsonl(session_globs):
+        if r.get("kind") != "tool" or r.get("name") not in ("construct_weight_edit", "allocate_weight_edits"):
+            continue
+        try:
+            res, args = json.loads(r["result"]), json.loads(r.get("arguments") or "{}")
+        except (ValueError, TypeError):
+            continue
+        d = res.get("predicted_on_discovery_heldout") or res.get("exact_replay_on_discovery_heldout")
+        if d and json.dumps(args, sort_keys=True) not in seen:
+            seen.add(json.dumps(args, sort_keys=True))
+            if "layers" in args:
+                args["layers"] = [str(x).replace("model.", "") for x in args["layers"]]
+            rows.append({"tool": r["name"].split("_")[0], "args": args,
+                         "discovery": {"approach": d.get("approach", {}).get("ratio"),
+                                       "carry": d.get("carry", {}).get("ratio"),
+                                       "drift_rms": round(d.get("normal_drift_rms", float("nan")), 4)}})
+    return rows
+
+
+def run_case(backend, task, checkpoint, log_dir, port=8080, prior=None):
+    """Sequential roles sharing a written claim log; returns the final evaluator verdict and usage per role.
+    prior: glob of earlier session logs whose discovery-split candidate results form a lab notebook (v5)."""
     case = Case(task, checkpoint, log_dir)
+    book = notebook(prior) if prior else []
     log, usage, notes = os.path.join(log_dir, f"session_{backend}_{int(time.time())}.jsonl"), {}, {}
     prev_eval = "evaluator"
     prompts = {
@@ -454,7 +479,9 @@ def run_case(backend, task, checkpoint, log_dir, port=8080):
             case.round_cap = first if "#" not in step else case.budget["candidate_edits"] + int(bud.get("edits_per_refine", 2))
         s = agent.Session(backend, role, tools_for(case, role), log, budget={"calls": bud["agent_calls_per_role"]},
                           port=port)
-        context = BRIEF + "\nFindings so far from other roles: " + json.dumps(notes)[-8000:]
+        context = BRIEF + ("\nLab notebook (earlier sessions' candidates; discovery split only; operators may be "
+                           "composed): " + json.dumps(book)[:9000] if book else "")
+        context += "\nFindings so far from other roles: " + json.dumps(notes)[-8000:]
         extra = (" This is a refinement round: act on the evaluator's latest feedback with the remaining budget "
                  f"({case.edit_cap() - case.budget['candidate_edits']} candidate edits allowed this round).") if "#" in step else (
             f" You may register at most {case.edit_cap()} candidate edits in this first round; later refinement "

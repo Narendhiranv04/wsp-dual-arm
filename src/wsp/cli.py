@@ -103,6 +103,7 @@ def main(argv=None):
     ag.add_argument("--checkpoint", required=True)
     ag.add_argument("--out", required=True)
     ag.add_argument("--port", type=int, default=8080)
+    ag.add_argument("--prior", help="glob of earlier session logs for the lab notebook (protocol v5)")
     rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
     rp.add_argument("what", choices=["compose-sweep", "closed", "assemble"])
     rp.add_argument("--checkpoint", required=True)
@@ -117,7 +118,7 @@ def main(argv=None):
         robotwin.main(a.task, a.config, a.seeds, a.out, a.delays_s, a.video_seed)
     elif a.cmd == "agent":
         from wsp import agentic
-        notes, usage, _ = agentic.run_case(a.backend, a.task, a.checkpoint, a.out, a.port)
+        notes, usage, _ = agentic.run_case(a.backend, a.task, a.checkpoint, a.out, a.port, a.prior)
         print(json.dumps({"usage": usage, "evaluator": notes.get("evaluator")}, indent=1, default=str))
     elif a.cmd == "report":
         from wsp import report
