@@ -685,9 +685,16 @@ class Lab:
         self.round_cap, self._rebuilding = None, True
         for r in [r for r in ledger if r["event"] == "candidate"]:
             eid, pr, f = r["edit_id"], r.get("params") or {}, os.path.join(prev, "edits", f"{r['edit_id']}.npz")
+            ck = os.path.join(ROOT, "models", "edited", f"g1_{T['task']}_{os.path.basename(prev.rstrip('/'))}_{eid}")
             if os.path.exists(f):
                 z = np.load(f)
                 ts, status[eid] = {k.replace("__", "."): z[k].astype(np.float64) for k in z.files}, "saved"
+            elif os.path.exists(os.path.join(ck, "model.safetensors")):      # closed-loop checkpoint: exact delta
+                from safetensors.numpy import load_file
+                a = load_file(os.path.join(ROOT, "models", TASKS[T["task"]]["policies"]["act"], "model.safetensors"))
+                b = load_file(os.path.join(ck, "model.safetensors"))
+                ts = {n: b[n].astype(np.float64) - a[n].astype(np.float64) for n in b if not np.array_equal(a[n], b[n])}
+                status[eid] = "from saved edited checkpoint (exact)"
             elif r["operator"] in ("response_allocation", "compose"):
                 status[eid] = "not rebuilt (no saved deltas)"
                 continue
