@@ -71,7 +71,7 @@ Verified from the hosting pages and files; revisions are pinned in the run manif
 | Policy × embodiment | Checkpoint | License | Format / size | Status |
 |---|---|---|---|---|
 | ACT × dual FR3 (Franka) | `RobotControlStack/duobench-act-sim-<task>` (11 single-task) | Apache-2.0 | LeRobot safetensors, 51.6M params, FP32, 0.21 GB | **Admitted** for transfer_gate (ours 7/20 = 35%, Wilson 95% [18, 57]; published 42.7%); carry_pot, hinge_chest, spring_door, transfer_cube downloaded, screening pending |
-| π0.5 × dual FR3 | `RobotControlStack/duobench-pi05-sim` (one multitask model, 11 tasks) | Gemma Terms of Use | LeRobot safetensors, BF16, 9.35 GB | Downloaded; baseline pending |
+| π0.5 × dual FR3 | `RobotControlStack/duobench-pi05-sim` (one multitask model, 11 tasks) | Gemma Terms of Use | LeRobot safetensors, BF16, 9.35 GB | Downloaded; blocked: LeRobot loads the PaliGemma config/tokenizer from the gated `google/paligemma-3b-pt-224` (Gemma license acceptance by the owner required; no unofficial mirror) |
 | π0.5 × dual ALOHA | RoboTwin official `cotrain_ckpt/Pi_05/...aloha_agilex-joint-0` (multitask) | inspect at download | Orbax/JAX, 12.4 GB | Pending download |
 | ACT × dual ALOHA | `Avakn/robotwin2-checkpoints` (handover_block, move_can_pot, put_bottles_dustbin, place_phone_stand, place_a2b_left) | **none stated** | PyTorch `.ckpt`, ~0.34 GB each | License-unclear: evaluation only after owner decision; not redistributed |
 | ACT × ALOHA (fallback) | `lerobot/act_aloha_sim_{transfer_cube,insertion}_human` (Gym-ALOHA) | Apache-2.0 | LeRobot safetensors, 0.21 GB | Approved fallback if RoboTwin ACT is inadmissible |

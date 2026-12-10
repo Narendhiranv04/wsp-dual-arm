@@ -99,6 +99,8 @@ Closed loop of that edit (independently reloaded copy; validation seeds 300-315;
 
 Sealed test of that edit (declared before running; seeds 1000-1049, run once; a first launch crashed on GPU memory before writing any row): left-held inheritance 0.92 → 0.70 (−24%, paired n = 49: mean −0.22, 95% CI [−0.66, +0.11]), **missing the frozen ≥ 25% criterion**; untargeted right-held inheritance 0.35 → 0.59 (CI [−0.07, +0.69]); nominal success 32 → 29/50 (within the 10-point limit); held-condition successes unchanged (30/30, 33/33). Across validation and test the edit shifts inheritance from the targeted to the untargeted direction rather than removing it, and the effect is not statistically resolved. Means are dominated by single outlier episodes (10.6, 9.4); future criteria should pre-specify a robust statistic. This test is not re-scored post hoc.
 
+Bidirectional composition (2026-12-10; head + FFN for both lagging arms, summed; 8 configurations, discovery): no configuration passes. Left-lagging approach reaches 0.70-0.79 but right-lagging stays at 0.83-0.89, while drift grows with head strength (0.050 at strength 0.15 to 0.098 at 0.3). Within forward-only head + FFN edits and the frozen drift budget, this checkpoint's approach-phase coupling cannot be suppressed in both directions; the one-directional edit above shifts inheritance to the untargeted direction instead (validation and test).
+
 Ablations kept for the paper: a no-agent pipeline with predefined localization and operator, a single-operator agent versus the multi-operator agent, and coordination-aware allocation versus single-layer and uniform allocation.
 
 ## F. Reversible evidence artifact
