@@ -5,9 +5,11 @@ For each seed: the nominal run, then for each hold spec (arm, trigger, seconds)
   replan  - replan-on-release (G2.1): the policy is re-queried when the hold ends, that chunk runs from its first step;
   matched - the matched sham of `replan`: same seed, no hold, one extra query at the replanned run's release step.
 Recorded per run: success, max stage, stage entry steps, hold start, release step and the largest one-step change of
-the held arm's executed command after the hold starts (the release discontinuity). Validation checks per seed:
+the held arm's executed command after the hold starts, and its change exactly at the release step (the release
+discontinuity; the matched sham's change at the same step is the reference). Validation checks per seed:
   identity - rollout(replan_on_release=True) without a hold executes bit-identical commands to the default rollout;
-  physics  - simulator options and actuator gains/bias are identical before and after all runs (ALOHA/MuJoCo).
+  physics  - simulator options and actuator gains/bias are identical before and after all runs (ALOHA/MuJoCo; null
+             where the simulator does not expose them, e.g. DuoBench).
 """
 import argparse
 import json
@@ -32,24 +34,39 @@ def _physics(env):
             "biasprm": np.asarray(m.actuator_biasprm).round(10).tolist()}
 
 
+def _cols(arm, lay):
+    js, gi = lay[arm]
+    return list(range(js.start, js.stop)) + [gi]
+
+
 def _jump(rec, arm, lay):
     ex, start = np.asarray(rec["exec"]), rec.get("hold_start")
     if start is None or len(ex) < start + 2:
         return None
-    js, gi = lay[arm]
-    cols = list(range(js.start, js.stop)) + [gi]
-    return round(float(np.abs(np.diff(ex[start:, cols], axis=0)).max()), 4)
+    return round(float(np.abs(np.diff(ex[start:, _cols(arm, lay)], axis=0)).max()), 4)
 
 
-def _summ(D, rec, arm=None):
+def _step_change(rec, arm, lay, t):
+    """Largest change of `arm`'s executed command between steps t-1 and t (the release step)."""
+    ex = np.asarray(rec["exec"])
+    if t is None or not 1 <= t < len(ex):
+        return None
+    return round(float(np.abs(ex[t, _cols(arm, lay)] - ex[t - 1, _cols(arm, lay)]).max()), 4)
+
+
+def _lay(D, rec):
+    return D.LAYOUT if hasattr(D, "LAYOUT") else {a: (slice(*v[:2]), v[2]) for a, v in rec["layout"].items()}
+
+
+def _summ(D, rec, arm=None, t_release=None):
     gt = rec["gt"]
     st = [g["stage"] for g in gt]
     out = {"success": bool(rec["success"]), "max_stage": int(max(st)),
            "stage_entry": {k: next((t for t, s in enumerate(st) if s >= k), None) for k in range(1, max(st) + 1)},
            "steps": len(rec["exec"]), "hold_start": rec.get("hold_start"), "replanned_at": rec.get("replanned_at")}
     if arm is not None:
-        out["release_jump"] = _jump(rec, arm, D.LAYOUT if hasattr(D, "LAYOUT") else
-                                    {a: (slice(*v[:2]), v[2]) for a, v in rec["layout"].items()})
+        out["release_jump"] = _jump(rec, arm, _lay(D, rec))
+        out["release_step_change"] = _step_change(rec, arm, _lay(D, rec), t_release)
     return out
 
 
@@ -77,8 +94,11 @@ def run(platform, task, kind, checkpoint, seeds, holds, out, horizon=None):
                 rp = D.rollout(pol, pre, post, task, s, hold=h, replan_on_release=True, **kw)
                 ms = D.rollout(pol, pre, post, task, s, replan_at=rp["replanned_at"], **kw) \
                     if rp.get("replanned_at") is not None else None
-                row[f"{arm}_{trig}_{sec}"] = {"fixed": _summ(D, fx, arm), "replan": _summ(D, rp, arm),
-                                              "matched": _summ(D, ms) if ms is not None else None}
+                tf = fx["hold_start"] + h[2] if fx.get("hold_start") is not None else None
+                tr = rp.get("replanned_at")
+                row[f"{arm}_{trig}_{sec}"] = {"fixed": _summ(D, fx, arm, tf), "replan": _summ(D, rp, arm, tr),
+                                              "matched": _summ(D, ms, arm, tr) if ms is not None else None,
+                                              "nominal_at_release": _step_change(nom, arm, _lay(D, nom), tr)}
             f.write(json.dumps(row, default=str) + "\n")
             f.flush()
             print(json.dumps({"seed": s, "nominal": row["nominal"]["success"], "identity_ok": row["identity_ok"],
@@ -103,9 +123,10 @@ def summary(path):
         for cond in ("fixed", "replan", "matched"):
             v = [r[k][cond] for r in ok if r[k][cond] is not None]
             c[cond] = {"success": sum(x["success"] for x in v), "n": len(v)}
-            j = [x.get("release_jump") for x in v if x.get("release_jump") is not None]
-            if j:
-                c[cond]["release_jump_median"] = round(float(np.median(j)), 3)
+            for m in ("release_jump", "release_step_change"):
+                j = [x.get(m) for x in v if x.get(m) is not None]
+                if j:
+                    c[cond][m + "_median"] = round(float(np.median(j)), 3)
         out[k + " (nominal successes)"] = c
     return out
 
