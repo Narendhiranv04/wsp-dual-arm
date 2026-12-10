@@ -106,10 +106,12 @@ def response(L, task, arm, phases, split="discovery"):
     it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
     ip = [i for i, m in enumerate(meta) if m["phase"] == "carry"]
     w = LB.scene_wait(meta, b0, c0, it, b0)
+    part = {k: LB.boot(list(LB.scene_wait(meta, b0, c0, it, b0, rows=k).values())) for k in ("joints", "gripper")}
     mag = lambda sel: {s: float(np.mean([np.linalg.norm((c0[i] - b0[i])[:, meta[i]["other_rows"]]) for i in sel
                                          if meta[i]["seed"] == s])) for s in {meta[i]["seed"] for i in sel}}
     return {"probe": "response", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "split": split,
             "pairs": {"target": len(it), "protected": len(ip)}, "scene_wait": LB.boot(list(w.values())),
+            "scene_wait_joints_only": part["joints"], "scene_wait_gripper_only": part["gripper"],
             "scenes_waiting": sum(v > 0 for v in w.values()), "per_scene_wait": {int(k): round(v, 4) for k, v in w.items()},
             "target_response_norm": LB.boot(list(mag(it).values())), "protected_response_norm": LB.boot(list(mag(ip).values()))}
 
@@ -138,7 +140,9 @@ def _sv(K, ref, k=8):
 
 
 def tensor_feasibility(W, rows, cal, dis, e=0.99, s=STRENGTH):
-    """Linear feasibility of a protected-null edit of W (rows = responding outputs). cal/dis = (Kt, Kp, Kb) keys."""
+    """Linear feasibility of a protected-null edit of W (rows = responding outputs). cal/dis = (Kt, Kp, Kb) keys.
+    s > 0 amplifies the target response, s < 0 reverses it (wrong-sign response moved toward waiting); the shares
+    and leakages are direction-free (they scale with |s|)."""
     Kt, Kp, Kb = cal
     U0 = _complement(np.hstack([Kb, Kp]), e)
     Ktp = Kt - U0 @ (U0.T @ Kt)
@@ -156,7 +160,10 @@ def tensor_feasibility(W, rows, cal, dis, e=0.99, s=STRENGTH):
     sv_p, r_p = _sv(Ktp, top)
     cos = np.linalg.svd(O.principal(Kt, 8).T @ O.principal(Kp, 8), compute_uv=False)
     rel = lambda X: float(np.linalg.norm(dW @ X) / max(np.linalg.norm(W[rows] @ X), 1e-300))
-    return dW, {"principal_cosines_target_vs_protected": [round(float(c), 3) for c in cos],
+    out_share = lambda X: float(np.linalg.norm(X - U0 @ (U0.T @ X)) ** 2 / max(np.linalg.norm(X) ** 2, 1e-300))
+    return dW, {"heldout_target_share_editable": round(out_share(Kt_d), 4),      # direction-free: held-out keys
+                "heldout_protected_normal_share_editable": round(out_share(np.hstack([Kb_d, Kp_d])), 4),  # outside cal span
+                "principal_cosines_target_vs_protected": [round(float(c), 3) for c in cos],
                 "target_energy_outside_protected_normal": round(float(np.linalg.norm(Ktp) ** 2 / max(np.linalg.norm(Kt) ** 2, 1e-300)), 4),
                 "protected_normal_dims": int(U0.shape[1]), "target_rank_90": r_t, "projected_target_rank_90": r_p,
                 "target_singular_values_rel": sv_t, "projected_singular_values_rel": sv_p,
@@ -167,12 +174,17 @@ def tensor_feasibility(W, rows, cal, dis, e=0.99, s=STRENGTH):
                 "rel_norm": round(float(np.linalg.norm(dW) / max(np.linalg.norm(W[rows]), 1e-300)), 4)}
 
 
-def feasibility(L, task, arm, phases, tensors=None, n_act=3):
+def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None):
+    """cal_scenes: diagnostic override of the number of calibration scenes (data-scaling of leakage)."""
+    if cal_scenes:
+        L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
     pol = L._policy(task)[0]
     (mc, Ac), (md, Ad) = L._split("calibration"), L._split("discovery")
+    w0 = L._offline({}, "discovery")["scene_wait_original"]["mean"]
+    s = STRENGTH if w0 is None or w0 >= 0 else -STRENGTH      # toward waiting (G3 strengthen direction)
     out, deltas = {}, {}
     for t in tensors or LB.COMPAT:
         try:
@@ -184,7 +196,10 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3):
         pname, Wf, rs = AL.weight_of(pol, t)
         W = Wf[rs]
         rows = np.array(orow) if t in ("model.action_head", LB.PI.HEAD) else np.arange(W.shape[0])
-        dW, out[t] = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd))
+        dW, out[t] = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd), s=s)
+        if not np.any(dW):                                     # no target contrast reaches this tensor
+            out[t]["note"] = "no editable target contrast"
+            continue
         full, sub = np.zeros_like(Wf), np.zeros_like(W)
         sub[rows] = dW
         full[rs] = sub
@@ -206,7 +221,8 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3):
     cosines = {f"{x}|{y}": round(float(vec[x] @ vec[y] / max(np.linalg.norm(vec[x]) * np.linalg.norm(vec[y]), 1e-300)), 4)
                for i, x in enumerate(vec) for y in list(vec)[i + 1:]}
     L.target = None
-    return {"probe": "feasibility", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "strength": STRENGTH,
+    return {"probe": "feasibility", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "strength": s,
+            "baseline_scene_wait": w0, "calibration_scenes": len({m["seed"] for m in mc}),
             "fit": "calibration scenes", "heldout": "discovery scenes", "tensors": out,
             "action_space_heldout_discovery": act, "target_response_change_cosines": cosines}
 
@@ -219,9 +235,9 @@ def verdict(files):
         P[d["probe"]] = d
     comp, co, fe = P.get("competence"), P.get("coordination"), P.get("feasibility")
     ci_ok = lambda b, m: b["mean"] is not None and b["mean"] >= m and b["ci95"][0] > 0
-    best = max(((t, v) for t, v in (fe or {}).get("tensors", {}).items() if "error" not in v),
+    best = max(((t, v) for t, v in (fe or {}).get("tensors", {}).items() if "error" not in v and "note" not in v),
                key=lambda tv: tv[1]["heldout_share_reached"], default=(None, None))
-    feas = [t for t, v in (fe or {}).get("tensors", {}).items() if "error" not in v and v["heldout_share_reached"] >=
+    feas = [t for t, v in (fe or {}).get("tensors", {}).items() if "error" not in v and "note" not in v and v["heldout_share_reached"] >=
             c["feasible_share_min"] and max(v["heldout_leakage_protected"], v["heldout_leakage_normal"]) <= c["leakage_max"]]
     checks = {"competence": bool(comp and comp["rate"] >= c["nominal_success_min"]),
               "scenes": bool(co and co["scenes"] >= c["min_scenes"]),
@@ -245,6 +261,7 @@ def main():
     ap.add_argument("--n", type=int)
     ap.add_argument("--tensors", nargs="+")
     ap.add_argument("--act", type=int, default=3)
+    ap.add_argument("--cal-scenes", type=int, help="feasibility diagnostic: calibration scenes (default: G3 scenes)")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -259,7 +276,7 @@ def main():
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         else:
-            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act)
+            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in res.items() if k not in ("per_scene", "tensors")}, default=str)[:3000])

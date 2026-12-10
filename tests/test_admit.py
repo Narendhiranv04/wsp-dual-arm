@@ -64,3 +64,15 @@ def test_verdict_requires_every_check(tmp_path):
     (tmp_path / "coordination.json").write_text(json.dumps(files["coordination"]))
     v = AD.verdict(paths)
     assert not v["admitted"] and not v["checks"]["physical_oracle"]
+
+
+def test_feasibility_direction_free_and_reversal():
+    rng, d = np.random.default_rng(0), 12
+    W, rows = rng.standard_normal((5, d)), np.arange(5)
+    cal, dis = _keys(np.random.default_rng(1), d, "free"), _keys(np.random.default_rng(1), d, "free")
+    dWp, fp = AD.tensor_feasibility(W, rows, cal, dis, s=0.25)
+    dWm, fm = AD.tensor_feasibility(W, rows, cal, dis, s=-0.25)
+    assert np.allclose(dWp, -dWm) and "principal_cosines_target_vs_protected" in fp
+    for k in ("heldout_share_reached", "heldout_leakage_protected", "heldout_target_share_editable"):
+        assert abs(fp[k] - fm[k]) < 1e-9
+    assert fp["heldout_target_share_editable"] > 0.9 and fp["heldout_protected_normal_share_editable"] < 1e-6

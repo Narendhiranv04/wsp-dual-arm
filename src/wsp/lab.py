@@ -94,14 +94,17 @@ def boot(x, n=2000, seed=0):
     return {"mean": _r(x.mean()), "ci95": [_r(np.percentile(m, 2.5)), _r(np.percentile(m, 97.5))], "n_scenes": len(x)}
 
 
-def scene_wait(meta, b, c, it, b_ref):
-    """Normalised waiting per scene (G3): over a scene's target pairs, the other arm's planned joint-path advance in
-    the base minus the counterfactual, summed, divided by its summed advance in the ORIGINAL base `b_ref` (so a
-    generic slow-down of both runs is not waiting). 1 = the partner's lag stops all planned motion. {seed: value}"""
+def scene_wait(meta, b, c, it, b_ref, rows="all"):
+    """Normalised waiting per scene (G3): over a scene's target pairs, the change of the other arm's planned command
+    over the executed chunk (rows="all": joints AND gripper, since the awaited action of a C2 handover is a gripper
+    event; "joints": the G1.1 joint path) in the base minus the counterfactual, summed, divided by its summed change
+    in the ORIGINAL base `b_ref` (so a generic slow-down of both runs is not waiting). 1 = the partner's lag stops all
+    planned change; < 0 = the arm moves MORE when its partner lags. {seed: value}"""
     adv = lambda x, r: float(np.linalg.norm(x[-1, r] - x[0, r]))
     num, den = {}, {}
     for i in it:
-        r, s = meta[i]["other_rows"][:-1], meta[i]["seed"]
+        o = meta[i]["other_rows"]
+        r, s = {"all": o, "joints": o[:-1], "gripper": o[-1:]}[rows], meta[i]["seed"]
         num[s] = num.get(s, 0.0) + adv(b[i], r) - adv(c[i], r)
         den[s] = den.get(s, 0.0) + adv(b_ref[i], r)
     return {s: num[s] / den[s] for s in num if den[s] > 1e-9}
@@ -445,8 +448,9 @@ class Lab:
             off = self._offline({}, "discovery")
             w0 = off["target_wait_original"]
             out["target_wait_original_discovery"], out["scene_wait_original_discovery"] = w0, off.get("scene_wait_original")
-            if self.target["criteria"].get("signed_absolute"):
-                pass                    # G3: signed absolute gain, so a weak or wrong-sign response can still be redirected
+            if self.target["criteria"].get("signed_absolute"):   # G3: signed absolute gain; a wrong-sign response
+                self.target["wait_original"] = off.get("scene_wait_original")   # is redirected (see _sign)
+                out["operator_direction"] = "reverse (toward waiting)" if self._sign() < 0 else "amplify"
             elif w0 is not None and w0 <= self.target["criteria"].get("wait_original_min", 0.0):
                 out["warning"] = ("the original response of the other arm to this delay does not wait (target_wait_original "
                                   f"{w0} <= {self.target['criteria'].get('wait_original_min', 0.0)}): amplifying it amplifies "
@@ -598,6 +602,16 @@ class Lab:
         return {"layer": layer, "tokens": tokens, "k": int(k), **res}
 
     # ----- editing --------------------------------------------------------------------------------------------
+    def _sign(self):
+        """Operator direction: -1 suppress, +1 strengthen. G3 strengthen moves TOWARD waiting: with a wrong-sign
+        learned response (scene-mean waiting < 0 on discovery at lock) the response is reversed (sign -1; strength > 1
+        flips it), so a strengthen edit can redirect, not only amplify."""
+        T = self.target
+        if T["objective"] == "suppress":
+            return -1.0
+        w = (T.get("wait_original") or {}).get("mean")
+        return -1.0 if T["criteria"].get("signed_absolute") and w is not None and w < 0 else 1.0
+
     def _cap_ok(self):
         cap = self.lim["candidate_edits"] if self.round_cap is None else min(self.lim["candidate_edits"], self.round_cap)
         return self.budget["candidate_edits"] < cap
@@ -613,7 +627,7 @@ class Lab:
         if not self._cap_ok():
             return {"error": "candidate-edit budget for this round exhausted"}
         T, s = self.target, float(strength)
-        sign = -1.0 if T["objective"] == "suppress" else 1.0
+        sign = self._sign()
         pol = self._policy(T["task"])[0]
         meta, A = self._split("calibration")
         it = [i for i, m in enumerate(meta) if m["lagging_arm"] == T["arm"] and m["phase"] == "approach"]
@@ -690,7 +704,7 @@ class Lab:
         T = self.target
         ed, alloc, pred = AL.allocate(self._policy(T["task"])[0], self._split("calibration"), T["arm"], groups, k=int(k),
                                       strength=float(strength), lam=float(protect_weight), max_rel_norm=float(max_rel_norm),
-                                      sign=-1.0 if T["objective"] == "suppress" else 1.0)
+                                      sign=self._sign())
         return self._register("response_allocation", "+".join(groups), ed,
                               {"k": k, "strength": strength, "protect_weight": protect_weight, "max_rel_norm": max_rel_norm},
                               {"allocation": alloc, **pred})
