@@ -151,7 +151,9 @@ def directions(pol, A, meta, lagging_arm, layer, k=4, protect_energy=0.99):
     return B, {"protected_dims": p, "contrast_energy_outside_protected": round(frac_outside, 4), "param": pname}
 
 
-def allocate(pol, cal, lagging_arm, groups, k=4, strength=1.0, lam=10.0, rho=1e-3, eps=1e-2, max_rel_norm=0.05):
+def allocate(pol, cal, lagging_arm, groups, k=4, strength=1.0, lam=10.0, rho=1e-3, eps=1e-2, max_rel_norm=0.05,
+             sign=-1.0):
+    """sign = -1 suppresses the target ('approach'-labelled) contrast, +1 strengthens it."""
     meta, A = cal
     idx = list(range(len(meta)))
     out_b0, out_c0 = outputs(pol, A, idx, "base"), outputs(pol, A, idx, "cf")
@@ -170,7 +172,7 @@ def allocate(pol, cal, lagging_arm, groups, k=4, strength=1.0, lam=10.0, rho=1e-
             cols.append((g, b, {key: (resp[0][key] - resp[1][key]) / (2 * eps) for key in resp[0]}))
     S = np.stack([c[2]["approach"] for c in cols], 1)
     Rm = np.vstack([np.stack([c[2]["carry"] for c in cols], 1), np.stack([c[2]["normal"] for c in cols], 1)])
-    d = -strength * m0["approach"]
+    d = sign * strength * m0["approach"]
     G = S.T @ S + lam * Rm.T @ Rm + rho * np.eye(len(cols)) * np.trace(S.T @ S) / len(cols)
     alpha = np.linalg.solve(G, S.T @ d)
     edits, alloc = {}, {}

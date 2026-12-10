@@ -31,10 +31,12 @@ def phase_of(gt_sham, t, other):
 
 
 def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), horizon=30,
-          capture=("model.action_head",), attribution=True):
-    """Returns a list of pair records with activations (tokens 0..horizon-1) and responses."""
+          capture=("model.action_head",), attribution=True, stages=None, arms=None):
+    """Returns a list of pair records with activations (tokens 0..horizon-1) and responses. Each record carries the
+    simulator stage at the query step; `stages` / `arms` restrict the query steps / intervened arms."""
     T = len(exec_cmds)
-    qs = [t for t in range(horizon, T - horizon, horizon)]
+    stage_at = lambda t: gt_sham[min(t, len(gt_sham) - 1)]["stage"]
+    qs = [t for t in range(horizon, T - horizon, horizon) if stages is None or stage_at(t) in stages]
     need = sorted(set(qs) | {t - l for t in qs for l in lags if t - l >= 0})
     states, lay, instr = D.states_along(env, seed, exec_cmds, need)
     shapes = D.image_shapes(pol)
@@ -56,7 +58,7 @@ def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), ho
         xb, _ = D.counterfactual_obs(env, *states[t], lay)
         base_batch = D.to_batch(xb, instr, shapes)
         b_norm, b_phys, b_act = run(base_batch)
-        for arm in D.ARMS:
+        for arm in (arms or D.ARMS):
             other = "right" if arm == "left" else "left"
             ro = rows_of(lay, other)
             for lag in lags:
@@ -65,7 +67,7 @@ def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), ho
                 xc, _ = D.counterfactual_obs(env, *states[t], lay, arm=arm, donor=states[t - lag])
                 cf_batch = D.to_batch(xc, instr, shapes)
                 c_norm, c_phys, c_act = run(cf_batch)
-                rec = {"seed": seed, "t": t, "lagging_arm": arm, "lag": lag, "phase": phase_of(gt_sham, t, other),
+                rec = {"seed": seed, "t": t, "lagging_arm": arm, "lag": lag, "phase": phase_of(gt_sham, t, other), "stage": int(stage_at(t)),
                        "other_rows": ro, "base_norm": b_norm, "cf_norm": c_norm, "base_phys": b_phys,
                        "cf_phys": c_phys, "base_act": b_act, "cf_act": c_act,
                        "other_state_diff": float(np.abs(D.flat_state(xc) - D.flat_state(xb))[ro].max()),

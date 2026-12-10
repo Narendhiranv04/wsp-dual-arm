@@ -1,0 +1,51 @@
+"""Protocol enforcement of the G1 orchestrator, with a stub lab and a scripted agent (no models, no simulator)."""
+from wsp import agent, orchestrate as O
+
+
+class StubLab:
+    def __init__(self, log_dir):
+        self.target, self.edits, self.records, self.round_cap = None, {}, [], None
+        self.budget = {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
+        self.calls = []
+
+    def __getattr__(self, name):
+        return lambda *a, **k: {"ok": name}
+
+    def declare_target(self, **k):
+        self.target = {"task": "carry_pot", "phases": [0], "category": "C1", "objective": "suppress", "arm": "left"}
+
+    def edit(self, **k):
+        self.budget["candidate_edits"] += 1
+        self.edits["E01_x"] = {"operator": "leace", "where": "h", "params": {}}
+
+    def evaluate(self, eid, closed_loop=False):
+        self.calls.append((eid, closed_loop))
+        ev = {"offline_pass": {"target": True}, "offline_accept": True, "accepted": closed_loop}
+        if closed_loop:
+            ev["closed_loop"] = {"accept": True}
+        self.edits[eid]["evaluation"] = ev
+        return ev
+
+
+def test_orchestrator_enforces_evaluation(monkeypatch, tmp_path):
+    lab = StubLab(str(tmp_path))
+    monkeypatch.setattr(O.LB, "Lab", lambda d: lab)
+    script = {"investigator": lambda s: s.tools["declare_target"]["fn"](), "programmer": lambda s: s.tools["edit"]["fn"]()}
+
+    class FakeSession:
+        def __init__(self, backend, role, tools, log, budget=None, port=0):
+            self.role, self.tools = role, tools
+
+        def _log(self, *a):
+            pass
+
+        def run(self, msg):
+            script.get(self.role, lambda s: None)(self)
+            return ("accept E01_x" if self.role == "evaluator" else "{}"), {"calls": 1}
+
+    monkeypatch.setattr(agent, "Session", FakeSession)
+    v = O.run("llamacpp", str(tmp_path), rounds=1)
+    assert lab.calls == [("E01_x", False), ("E01_x", True)]      # evaluator skipped the tool: harness ran both
+    assert v["accepted"] == ["E01_x"] and "deterministic" in v["notes"]["evaluator"]
+    assert set(O.SPECS) == set(sum(O.ROLE_TOOLS.values(), []))
+    assert "edit" not in O.ROLE_TOOLS["evaluator"] and "declare_target" not in O.ROLE_TOOLS["programmer"]

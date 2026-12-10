@@ -1,0 +1,637 @@
+"""G1 generic agentic WSP lab: the tools that reasoning agents call over admitted tasks (configs/tasks.yml).
+
+Diagnosis on discovery seeds (baselines, stage-wise failures, one-arm holds at any trigger, open-loop necessity
+replays), rendered counterfactual pairs, localization (layer, token group, feature subspace, phase decodability,
+selective activation ablation), forward-only operators on compatible internal tensors, response allocation,
+composition, and a deterministic evaluator bound to ONE locked target (task, phases, category, objective, arm).
+Pretrained-only: forward passes, closed-form solves and direct tensor assignment; no training, no gradients.
+Agents see discovery data only; calibration pairs fit edits; development-validation pairs/seeds are used only
+inside `evaluate`. Internally the target phases carry allocate's 'approach' label and all other registered phases
+the 'carry' label, so the response-allocation and patching code is shared with the earlier case study.
+"""
+import copy
+import json
+import os
+
+import numpy as np
+import yaml
+
+from . import allocate as AL, contrast as C, operators as O
+from .edit import contrast_edit
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.environ.get("WSP_WORK_ROOT", ".")
+
+
+def _cfg(name):
+    return yaml.safe_load(open(os.path.join(REPO, "configs", name)))
+
+
+TASKS, OBJ, SPLITS = _cfg("tasks.yml")["duobench"], _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
+HZ, OTHER = 30, {"left": "right", "right": "left"}
+ALLOWED = {"suppress": {"C1"}, "strengthen": {"C2", "C3", "C4", "C5", "C6"}}
+COMPAT = ([f"model.encoder.layers.{i}.{x}" for i in range(4) for x in ("linear1", "linear2", "self_attn.value")]
+          + [f"model.decoder.layers.0.{x}" for x in ("linear1", "linear2", "self_attn.value", "multihead_attn.value")]
+          + ["model.action_head"])
+SITES = [f"model.encoder.layers.{i}" for i in range(4)] + [f"model.encoder.layers.{i}.linear2" for i in range(4)] + [
+    "model.decoder.layers.0", "model.decoder.layers.0.linear2", "model.action_head"]
+OPERATORS = ["protected_contrast", "alphaedit", "memit", "emmet", "rank_one", "leace", "project_out", "neuron"]
+
+
+def _r(x, n=4):
+    return round(float(x), n) if x is not None and np.isfinite(x) else None
+
+
+def _med(v):
+    v = [x for x in v if x is not None]
+    return _r(np.median(v)) if v else None
+
+
+class Lab:
+    def __init__(self, log_dir):
+        self.log_dir = log_dir
+        os.makedirs(os.path.join(log_dir, "pairs"), exist_ok=True)
+        self._pol, self._env, self._sham, self._ref = {}, {}, {}, {}
+        self.target, self.pairs, self.edits, self.records = None, {}, {}, []
+        self.lim = OBJ["budgets"]
+        self.budget = {"candidate_edits": 0, "closed_loop": 0, "probes": 0}
+        self.round_cap, self._task = None, None
+
+    # ----- infrastructure -------------------------------------------------------------------------------------
+    def _policy(self, task, kind="act"):
+        if (task, kind) not in self._pol:
+            from . import policy as P
+            d = TASKS[task]["policies"].get(kind)
+            if d is None:
+                raise KeyError(f"no admitted {kind} checkpoint for {task}")
+            if len(self._pol) >= 2:
+                self._pol.pop(next(iter(self._pol)))
+            self._pol[(task, kind)] = P.load(os.path.join(ROOT, "models", d), kind)
+        return self._pol[(task, kind)]
+
+    def _envr(self, task):
+        from . import duobench as D
+        if task not in self._env:
+            self._env[task] = D.make_env(task)
+        return self._env[task]
+
+    def _sham_run(self, task, seed, kind="act"):
+        if (task, kind, seed) not in self._sham:
+            from . import duobench as D
+            pol, pre, post = self._policy(task, kind)
+            r = D.rollout(pol, pre, post, task, seed, env=self._envr(task), horizon=30 if kind == "act" else 50)
+            self._sham[(task, kind, seed)] = {k: r[k] for k in ("gt", "exec", "layout", "success", "max_stage")}
+        return self._sham[(task, kind, seed)]
+
+    def _probe_ok(self, task):
+        if task not in TASKS:
+            return {"error": f"unknown task; admitted: {list(TASKS)}"}
+        if self.budget["probes"] >= self.lim["probes_per_session"]:
+            return {"error": "probe budget exhausted"}
+        self.budget["probes"] += 1
+        return None
+
+    def _seeds(self, split, n):
+        a, b = SPLITS[split]
+        return list(range(a, min(b, a + n)))
+
+    @staticmethod
+    def _events(rec):
+        ev = {}
+        for a in OTHER:
+            g = [bool(x[f"grasp_{a}"]) for x in rec["gt"]]
+            ev[a] = [(t, "grasp" if g[t] else "release") for t in range(1, len(g)) if g[t] != g[t - 1]]
+        st = [x["stage"] for x in rec["gt"]]
+        ev["stage"] = {k: next((t for t, s in enumerate(st) if s >= k), None) for k in range(max(st) + 1)}
+        return ev
+
+    def _t0(self, rec, trigger):
+        if trigger in (None, "start"):
+            return 0
+        kind, _, arg = str(trigger).partition(":")
+        if kind == "stage":
+            return self._events(rec)["stage"].get(int(arg))
+        if kind in ("grasp", "release"):
+            return next((t for t, k in self._events(rec)[arg] if k == kind), None)
+        raise ValueError("trigger: start | stage:<k> | grasp:<arm> | release:<arm>")
+
+    # ----- inspection -----------------------------------------------------------------------------------------
+    def inspect_policy(self, task):
+        pol = self._policy(task)[0]
+        cfg, P = pol.config, dict(pol.named_parameters())
+        return {"type": "ACT (LeRobot)", "params_total": int(sum(p.numel() for p in pol.parameters())),
+                "inputs": {k: list(v.shape) for k, v in cfg.input_features.items()},
+                "action_layout": "[left_joint_0..6, left_gripper, right_joint_0..6, right_gripper]",
+                "encoder_sequence": "latent token, state token (both arms, one 16->512 projection), 3 cameras x 7x7 "
+                                    "ResNet-18 tokens (head, left_wrist, right_wrist)",
+                "decoder": "1 layer; input is all zeros, so observations reach actions only through cross-attention",
+                "token_groups": list(AL.TOKEN_GROUPS), "localization_sites": SITES,
+                "editable_tensors": {t: list(AL.weight_of(pol, t)[1][AL.weight_of(pol, t)[2]].shape) for t in COMPAT},
+                "editability": "tensors downstream of the encoder input tokens (exact token replay); backbone and "
+                               "input projections are not editable in this version", "operators": OPERATORS}
+
+    def inspect_tensor(self, task, name):
+        P = dict(self._policy(task)[0].named_parameters())
+        if name not in P:
+            return {"error": "unknown parameter"}
+        W = P[name].detach().double().cpu().numpy()
+        sv = np.linalg.svd(W.reshape(W.shape[0], -1), compute_uv=False) if W.ndim > 1 else np.abs(W)
+        return {"name": name, "shape": list(W.shape), "fro_norm": _r(np.linalg.norm(W)), "top_singular_values":
+                [_r(x) for x in sv[:8]], "effective_rank_99pct": int(np.searchsorted(np.cumsum(sv ** 2) / (sv ** 2).sum(), 0.99) + 1)}
+
+    # ----- task selection and behavioural diagnosis ----------------------------------------------------------
+    def list_tasks(self):
+        return {t: {"phases": v["phases"], "admission": v.get("admission"), "policies": list(v["policies"]),
+                    "editable": "act"} for t, v in TASKS.items()}
+
+    def baseline(self, task, n=10, policy="act"):
+        if (e := self._probe_ok(task)):
+            return e
+        runs = {s: self._sham_run(task, s, policy) for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"]))}
+        ev = {s: self._events(r) for s, r in runs.items()}
+        stages = sorted({k for e in ev.values() for k in e["stage"]})
+        return {"task": task, "policy": policy, "seeds": list(runs), "success": sum(r["success"] for r in runs.values()),
+                "n": len(runs), "max_stage_histogram": {k: sum(r["max_stage"] == k for r in runs.values()) for k in stages},
+                "median_stage_entry_s": {k: _med([e["stage"][k] / HZ if e["stage"].get(k) is not None else None
+                                                  for e in ev.values()]) for k in stages},
+                "median_first_grasp_s": {a: _med([next((t / HZ for t, k in e[a] if k == "grasp"), None)
+                                                  for e in ev.values()]) for a in OTHER},
+                "collisions": {a: sum(any(g[f"collision_{a}"] for g in r["gt"]) for r in runs.values()) for a in OTHER}}
+
+    def intervene(self, task, arm, trigger="start", duration_s=2.0, n=8, policy="act"):
+        """Hold one arm (joints + gripper frozen at its last command) for duration_s from the trigger; report the
+        other arm's next event delay (inheritance = delay / hold) and stage-entry delays, paired with the sham."""
+        if (e := self._probe_ok(task)):
+            return e
+        from . import duobench as D
+        pol, pre, post = self._policy(task, policy)
+        hold, other, rows = int(float(duration_s) * HZ), OTHER[arm], []
+        for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"])):
+            sham = self._sham_run(task, s, policy)
+            t0 = self._t0(sham, trigger)
+            if t0 is None:
+                rows.append({"seed": s, "skipped": "trigger not reached in sham"})
+                continue
+            held = D.rollout(pol, pre, post, task, s, hold=(arm, t0, hold), env=self._envr(task),
+                             horizon=30 if policy == "act" else 50)
+            es, eh = self._events(sham), self._events(held)
+            nx = lambda e: next(((t, k) for t, k in e[other] if t >= t0), (None, None))
+            (ts, ks), (th, kh) = nx(es), nx(eh)
+            delay = (th - ts) if ts is not None and th is not None and ks == kh else None
+            rows.append({"seed": s, "t0_s": _r(t0 / HZ, 2), "other_next_event": ks, "delay_s": _r(delay / HZ, 2) if delay is not None else None,
+                         "inheritance": _r(delay / hold) if delay is not None else None,
+                         "stage_entry_delay_s": {k: _r((eh["stage"].get(k) - v) / HZ, 2) for k, v in es["stage"].items()
+                                                 if v is not None and v > t0 and eh["stage"].get(k) is not None},
+                         "success_sham": sham["success"], "success_held": bool(held["success"])})
+        ok = [r for r in rows if "skipped" not in r]
+        return {"task": task, "held_arm": arm, "trigger": trigger, "hold_s": duration_s, "per_seed": rows,
+                "median_inheritance": _med([r["inheritance"] for r in ok]),
+                "success_sham": sum(r["success_sham"] for r in ok), "success_held": sum(r["success_held"] for r in ok)}
+
+    def necessity(self, task, arm, trigger="start", duration_s=2.0, n=8):
+        """Open-loop physical necessity: replay each successful sham's commands with only `arm` delayed by
+        duration_s at the trigger (other arm on schedule) and, as control, with both arms delayed. If the control
+        succeeds but the one-arm delay fails, the partner's timing in that phase is physically required."""
+        if (e := self._probe_ok(task)):
+            return e
+        from . import duobench as D
+        hold, res = int(float(duration_s) * HZ), {"one_arm": 0, "both": 0, "n": 0}
+        for s in self._seeds("discovery", min(int(n), self.lim["probe_seeds_max"])):
+            sham = self._sham_run(task, s)
+            t0 = self._t0(sham, trigger)
+            if not sham["success"] or t0 is None:
+                continue
+            lay = {a: (slice(l[0], l[1]), l[2]) for a, l in sham["layout"].items()}
+            one = D.shifted_commands(sham["exec"], lay, arm, t0, hold)
+            both = D.shifted_commands(sham["exec"], lay, arm, t0, hold, other_wait=t0)
+            res["n"] += 1
+            for k, ex in (("one_arm", one), ("both", both)):
+                res[k] += bool(D.rollout(None, None, None, task, s, replay=ex, env=self._envr(task))["success"])
+        return {"task": task, "delayed_arm": arm, "trigger": trigger, "delay_s": duration_s,
+                "successful_shams_replayed": res["n"], "success_one_arm_delayed": res["one_arm"],
+                "success_both_delayed_control": res["both"]}
+
+    # ----- counterfactual pairs -------------------------------------------------------------------------------
+    def _build(self, task, split, n, stages=None, attribution=False):
+        from . import duobench as D
+        pol, pre, post = self._policy(task)
+        files, a, b = [], *SPLITS[split]
+        for s in range(a, b):
+            if len(files) >= n:
+                break
+            f = os.path.join(self.log_dir, "pairs", f"{task}_{split}_s{s}.npz")
+            if not os.path.exists(f):
+                sham = D.rollout(pol, pre, post, task, s, env=self._envr(task))
+                if not sham["success"]:
+                    continue
+                pairs = C.build(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"],
+                                attribution=attribution, stages=stages)
+                if not pairs:
+                    continue
+                keep = ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows") + tuple(
+                    k for k in pairs[0] if k.startswith("attr_"))
+                np.savez_compressed(f, meta=np.array([json.dumps({k: p[k] for k in keep}) for p in pairs]),
+                                    base_tok=np.stack([p["base_act"]["tokens"] for p in pairs]),
+                                    cf_tok=np.stack([p["cf_act"]["tokens"] for p in pairs]), pos=pairs[0]["base_act"]["pos"])
+            files.append(f)
+        return C.load_pairs(files)
+
+    def make_pairs(self, task, n=4):
+        """Discovery counterfactual pairs for a task (all stages, both arms lagging 1 s and 2 s), with the other
+        arm's response and input attribution summarised per stage."""
+        if (e := self._probe_ok(task)):
+            return e
+        meta, A = self._build(task, "discovery", min(int(n), 6), attribution=True)
+        self.pairs[(task, "discovery")] = (meta, A)
+        out = {}
+        for arm in OTHER:
+            for st in sorted({m["stage"] for m in meta}):
+                sel = [m for m in meta if m["lagging_arm"] == arm and m["stage"] == st]
+                if not sel:
+                    continue
+                out[f"{arm}_lagging_stage{st}"] = {"n_pairs": len(sel), "other_arm_response_rad": _med([m["resp"] for m in sel]),
+                                                   **{k[5:]: _med([m[k] for m in sel]) for k in sel[0] if k.startswith("attr_")}}
+        return {"task": task, "seeds": sorted({m["seed"] for m in meta}), "per_direction_and_stage": out,
+                "definition": "response = max |change| of the other arm's executed 30-step plan when only the lagging "
+                              "arm's configuration is replaced by its own configuration 1-2 s earlier (rendered); "
+                              "attribution = response when only that input of the counterfactual is patched in"}
+
+    # ----- target lock ----------------------------------------------------------------------------------------
+    def declare_target(self, task, phases, category, objective, arm, rationale=""):
+        """Lock ONE target for the session (cannot be changed). Builds calibration and development-validation pairs."""
+        if self.target is not None:
+            return {"error": "target already locked", "target": self.target}
+        if task not in TASKS or "act" not in TASKS[task]["policies"]:
+            return {"error": "task has no admitted editable (ACT) checkpoint"}
+        reg = TASKS[task]["phases"]
+        phases = [int(p) for p in (phases if isinstance(phases, list) else [phases])]
+        if not phases or any(p not in reg for p in phases):
+            return {"error": f"phases must be registered stages of {task}: {list(reg)}"}
+        if any(category not in reg[p]["categories"] for p in phases):
+            return {"error": f"category {category} is not assigned to all of phases {phases} in the registry"}
+        if objective not in ALLOWED or category not in ALLOWED[objective]:
+            return {"error": f"objective must match the category: {ALLOWED}"}
+        if arm not in OTHER:
+            return {"error": "arm: left | right (the intervened arm)"}
+        self.target = {"task": task, "phases": phases, "category": category, "objective": objective, "arm": arm,
+                       "protected_phases": [p for p in reg if p not in phases], "rationale": rationale,
+                       "criteria": {**OBJ[objective], "closed_loop": OBJ["closed_loop"]},
+                       "phase_status": {p: reg[p]["status"] for p in phases}}
+        for split, n in (("discovery", 4), ("calibration", 6), ("validation", 6)):
+            meta, A = self.pairs.get((task, split)) or self._build(task, split, n)
+            self.pairs[(task, split)] = (meta, A)
+        self._ref = {}
+        return {"locked": self.target, "pairs": {s: len(self.pairs[(task, s)][0]) for s in ("discovery", "calibration")}}
+
+    def _split(self, split, task=None, phases=None):
+        """(meta relabelled to target/protected, arrays) for the locked target or an explicit (task, phases)."""
+        task = task or (self.target or {}).get("task")
+        phases = [int(p) for p in (phases if phases is not None else (self.target or {}).get("phases", []))]
+        if task is None or not phases:
+            raise ValueError("declare a target first, or pass task and phases")
+        if (task, split) not in self.pairs:
+            self.pairs[(task, split)] = self._build(task, split, 4)
+        meta, A = self.pairs[(task, split)]
+        meta = copy.deepcopy(meta)
+        for m in meta:
+            m["phase"] = "approach" if m["stage"] in phases else "carry"
+        return meta, A
+
+    # ----- localization ---------------------------------------------------------------------------------------
+    @staticmethod
+    def _norm(layer, tokens=None):
+        layer = layer if layer.startswith("model.") else "model." + layer
+        if layer not in SITES + COMPAT:
+            raise ValueError(f"unknown site {layer}; sites: {SITES}")
+        if tokens is not None and (tokens not in AL.TOKEN_GROUPS or not layer.startswith("model.encoder")):
+            raise ValueError(f"token groups {list(AL.TOKEN_GROUPS)} apply to encoder sites only")
+        return layer
+
+    def patch(self, layer, arm, tokens=None, task=None, phases=None):
+        layer = self._norm(layer, tokens)
+        meta, A = self._split("discovery", task, phases)
+        f = AL.patch_layer(self._policy(task or self.target["task"])[0], A, meta, arm, layer, tokens=tokens)
+        return {"layer": layer, "tokens": tokens, "share_of_target_contrast": f["approach"],
+                "share_of_protected_contrast": f["carry"]}
+
+    def _site(self, layer, which, idx, A, tokens=None):
+        """Output activations of a module during exact replay, as d x n columns (decoder: first 30 chunk tokens)."""
+        pol, keep = self._policy(self.target["task"] if self.target else self._task)[0], []
+        mod = dict(pol.named_modules())[layer]
+        first = lambda o: o[0] if isinstance(o, tuple) else o
+        h = mod.register_forward_hook(lambda m, a, o: keep.append(first(o).detach().double().cpu().numpy()))
+        C.replay(pol, A[f"{which}_tok"][idx], A["pos"], batch=max(len(idx), 1))
+        h.remove()
+        X = keep[0]
+        if layer == "model.action_head":
+            X = X.transpose(2, 0, 1)[:, :, :30]
+        elif layer.startswith("model.decoder"):
+            X = X[:30].transpose(2, 1, 0)
+        else:
+            X = X[AL.TOKEN_GROUPS[tokens] if tokens else slice(None)].transpose(2, 1, 0)
+        return X.reshape(X.shape[0], -1)
+
+    def subspace(self, layer, arm, tokens=None, k=6, task=None, phases=None):
+        """Do the unnecessary (target-phase) and necessary (protected-phase) contrasts share feature directions at
+        this site? Principal cosines, energy of the target contrast outside the protected / normal subspaces."""
+        layer = self._norm(layer, tokens)
+        self._task = task
+        meta, A = self._split("discovery", task, phases)
+        it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
+        ip = [i for i, m in enumerate(meta) if m["phase"] == "carry"]
+        if not it or not ip:
+            return {"error": "need pairs in both target and protected phases"}
+        Dt = self._site(layer, "cf", it, A, tokens) - self._site(layer, "base", it, A, tokens)
+        Dp = self._site(layer, "cf", ip, A, tokens) - self._site(layer, "base", ip, A, tokens)
+        Xn = self._site(layer, "base", list(range(len(meta))), A, tokens)
+        Xn = Xn - Xn.mean(1, keepdims=True)
+
+        def basis(M, e):
+            U, s, _ = np.linalg.svd(M, full_matrices=False)
+            return U[:, :int(np.searchsorted(np.cumsum(s ** 2) / (s ** 2).sum(), e) + 1)]
+        Ut, Up = O.principal(Dt, k), O.principal(Dp, k)
+        out = lambda B: _r(1 - np.linalg.norm(B.T @ Dt) ** 2 / np.linalg.norm(Dt) ** 2)
+        P90, P99, N99 = basis(Dp, 0.9), basis(Dp, 0.99), basis(Xn, 0.99)
+        return {"layer": layer, "tokens": tokens, "principal_cosines_target_vs_protected":
+                [_r(c, 3) for c in np.linalg.svd(Ut.T @ Up, compute_uv=False)],
+                "target_energy_outside_protected_90pct_subspace": out(P90), "dims_protected_90pct": P90.shape[1],
+                "target_energy_outside_protected_99pct_subspace": out(P99), "dims_protected_99pct": P99.shape[1],
+                "target_energy_outside_normal_variance_99pct": out(N99), "dims_normal_99pct": N99.shape[1],
+                "target_effective_dims_90pct": basis(Dt, 0.9).shape[1]}
+
+    def phase_probe(self, layer, tokens=None, task=None, phases=None):
+        """Is the target-vs-protected phase linearly decodable from normal activations here (closed-form ridge
+        discriminant, leave-one-seed-out)? Decodable phase context is a precondition for context-dependent edits."""
+        layer = self._norm(layer, tokens)
+        self._task = task
+        meta, A = self._split("discovery", task, phases)
+        idx = list(range(len(meta)))
+        X = self._site(layer, "base", idx, A, tokens)
+        reps = X.shape[1] // len(idx)
+        X = X.reshape(X.shape[0], len(idx), reps).mean(2)
+        y = np.array([1.0 if m["phase"] == "approach" else -1.0 for m in meta])
+        seeds, acc = np.array([m["seed"] for m in meta]), []
+        for s in np.unique(seeds):
+            tr, te = seeds != s, seeds == s
+            mu = X[:, tr].mean(1, keepdims=True)
+            Xt = X[:, tr] - mu
+            w = np.linalg.solve(Xt @ Xt.T + 1e-2 * np.trace(Xt @ Xt.T) / X.shape[0] * np.eye(X.shape[0]), Xt @ y[tr])
+            acc.append(float(np.mean(np.sign(w @ (X[:, te] - mu)) == y[te])))
+        return {"layer": layer, "tokens": tokens, "leave_one_seed_out_accuracy": _r(np.mean(acc), 3),
+                "chance": _r(max(np.mean(y > 0), np.mean(y < 0)), 3)}
+
+    def ablate_subspace(self, layer, arm, k=2, strength=1.0, tokens=None):
+        """Diagnostic activation intervention (not an edit): remove k target-contrast directions, orthogonalised
+        against the protected contrast, from this module's output (all or one token group) and measure the target,
+        untargeted and protected contrast ratios and normal drift on discovery pairs."""
+        layer = self._norm(layer, tokens)
+        import torch
+        meta, A = self._split("discovery")
+        it = [i for i, m in enumerate(meta) if m["lagging_arm"] == arm and m["phase"] == "approach"]
+        ip = [i for i, m in enumerate(meta) if m["phase"] == "carry"]
+        Dt = self._site(layer, "cf", it, A, tokens) - self._site(layer, "base", it, A, tokens)
+        Dp = self._site(layer, "cf", ip, A, tokens) - self._site(layer, "base", ip, A, tokens)
+        Up = O.principal(Dp, max(1, min(Dp.shape) // 2))
+        Q = O.principal(Dt - Up @ (Up.T @ Dt), int(k))
+        Pm = torch.as_tensor(np.eye(Q.shape[0]) - float(strength) * Q @ Q.T, dtype=torch.float32)
+        pol = self._policy(self.target["task"])[0]
+        mod, dev = dict(pol.named_modules())[layer], next(pol.parameters()).device
+        sl = AL.TOKEN_GROUPS[tokens] if tokens else slice(None)
+
+        def hook(m, a, o):
+            x = (o[0] if isinstance(o, tuple) else o).clone()
+            x[sl] = x[sl] @ Pm.to(dev)
+            return (x, *o[1:]) if isinstance(o, tuple) else x
+        self._offline({}, "discovery")                    # cache unablated references before hooking
+        h = mod.register_forward_hook(hook)
+        try:
+            res = self._offline({}, "discovery")
+        finally:
+            h.remove()
+        return {"layer": layer, "tokens": tokens, "k": int(k), **res}
+
+    # ----- editing --------------------------------------------------------------------------------------------
+    def _cap_ok(self):
+        cap = self.lim["candidate_edits"] if self.round_cap is None else min(self.lim["candidate_edits"], self.round_cap)
+        return self.budget["candidate_edits"] < cap
+
+    def edit(self, operator, tensor, strength=0.5, k=None, protect_tol=None, ridge=None):
+        """Apply one operator to one compatible tensor for the locked target, fitted on calibration pairs."""
+        if self.target is None:
+            return {"error": "declare_target first"}
+        if tensor not in COMPAT or operator not in OPERATORS:
+            return {"error": f"tensor must be one of {COMPAT}; operator one of {OPERATORS}"}
+        if operator == "neuron" and not (tensor.endswith("linear2") or tensor == "model.action_head"):
+            return {"error": "neuron programming applies to tensors whose inputs are hidden units (linear2, action_head)"}
+        if not self._cap_ok():
+            return {"error": "candidate-edit budget for this round exhausted"}
+        T, s = self.target, float(strength)
+        sign = -1.0 if T["objective"] == "suppress" else 1.0
+        pol = self._policy(T["task"])[0]
+        meta, A = self._split("calibration")
+        it = [i for i, m in enumerate(meta) if m["lagging_arm"] == T["arm"] and m["phase"] == "approach"]
+        ip = [i for i, m in enumerate(meta) if m["phase"] == "carry" or m["lagging_arm"] != T["arm"]]
+        if not it:
+            return {"error": "no calibration pairs in the target phases for this arm"}
+        allp = list(range(len(meta)))
+        Kt = AL.layer_inputs(pol, A, it, "cf", tensor) - AL.layer_inputs(pol, A, it, "base", tensor)
+        Kp = AL.layer_inputs(pol, A, ip, "cf", tensor) - AL.layer_inputs(pol, A, ip, "base", tensor)
+        Kb = AL.layer_inputs(pol, A, allp, "base", tensor)
+        pname, Wfull, rs = AL.weight_of(pol, tensor)
+        W = Wfull[rs]
+        P = dict(pol.named_parameters())
+        bname = pname.replace("in_proj_weight", "in_proj_bias") if ".value" in tensor else f"{tensor}.bias"
+        b = P[bname].detach().double().cpu().numpy()[rs] if bname in P else np.zeros(W.shape[0])
+        rows = np.array(meta[it[0]]["other_rows"]) if tensor == "model.action_head" else np.arange(W.shape[0])
+        K0 = np.hstack([Kb, Kp])
+        tol, rg = (1e-3 if protect_tol is None else float(protect_tol)), (0.0 if ridge is None else float(ridge))
+        R = sign * s * (W[rows] @ Kt)
+        db, info = np.zeros_like(b), {}
+        if operator == "protected_contrast":
+            Cd = W @ Kt
+            Cd[rows] = (1 + sign * s) * Cd[rows]
+            rep = contrast_edit(W, Kt, Cd, K0, rows=rows, rtol=tol, ridge=rg)
+            dW, info = rep.dW, {"status": rep.status, "protected_rank": rep.protected_rank, "editable_rank": rep.editable_rank}
+        elif operator == "alphaedit":
+            dW, info = O.alphaedit(W, rows, Kt, R, K0, eig_tol=tol)
+        elif operator == "memit":
+            dW, info = O.memit(W, rows, Kt, R, K0, lam=1.0 / max(tol, 1e-12))
+        elif operator == "emmet":
+            U = O.principal(Kt, int(k or 8))
+            dW, info = O.emmet(W, rows, U, (1 + sign * s) * (W[rows] @ U), K0, ridge=max(rg, 1e-6))
+        elif operator == "rank_one":
+            kk = Kt.mean(1)
+            dW, info = O.rank_one(W, rows, kk, (1 + sign * s) * (W[rows] @ kk), Kb)
+        elif operator == "leace":
+            Xb = AL.layer_inputs(pol, A, it, "base", tensor)
+            X = np.hstack([Xb, Xb + Kt])
+            dW, db, info = O.leace(W, b, rows, X, np.r_[np.zeros(Xb.shape[1]), np.ones(Xb.shape[1])])
+        elif operator == "project_out":
+            if sign > 0:
+                return {"error": "project_out removes directions; use it for suppress objectives"}
+            Yp = W[rows] @ np.hstack([Kp, Kb - Kb.mean(1, keepdims=True)])
+            dW, db, info = O.project_out(W, b, rows, W[rows] @ Kt, Yp, k=int(k or 2), strength=s)
+        else:
+            dW, info = O.neuron(W, Kt, Kp, Kb, k=int(k or 16), strength=s if sign < 0 else -s)
+        dWf = np.zeros_like(Wfull)
+        dWf[rs] = dW
+        tensors = {pname: dWf}
+        if np.any(db):
+            dbf = np.zeros(P[bname].shape[0])
+            dbf[rs] = db
+            tensors[bname] = dbf
+        return self._register(operator, tensor, tensors, {"strength": s, "k": k, "protect_tol": tol, "ridge": rg},
+                              {kk: v for kk, v in info.items() if not isinstance(v, np.ndarray)}, W, dW)
+
+    def allocate(self, tensors, k=4, strength=1.0, protect_weight=10.0, max_rel_norm=0.05):
+        """Response-based multi-layer allocation over the given compatible tensors (forward finite differences,
+        preservation-penalised least squares, per-tensor norm caps)."""
+        if self.target is None:
+            return {"error": "declare_target first"}
+        groups = [g for g in tensors if g in AL.ALL_GROUPS]
+        if not groups or len(groups) != len(tensors):
+            return {"error": f"tensors must be a subset of {AL.ALL_GROUPS}"}
+        if not self._cap_ok():
+            return {"error": "candidate-edit budget for this round exhausted"}
+        T = self.target
+        ed, alloc, pred = AL.allocate(self._policy(T["task"])[0], self._split("calibration"), T["arm"], groups, k=int(k),
+                                      strength=float(strength), lam=float(protect_weight), max_rel_norm=float(max_rel_norm),
+                                      sign=-1.0 if T["objective"] == "suppress" else 1.0)
+        return self._register("response_allocation", "+".join(groups), ed,
+                              {"k": k, "strength": strength, "protect_weight": protect_weight, "max_rel_norm": max_rel_norm},
+                              {"allocation": alloc, **pred})
+
+    def _register(self, operator, where, tensors, params, info, W=None, dW=None):
+        self.budget["candidate_edits"] += 1
+        eid = f"E{len(self.edits) + 1:02d}_{operator}"
+        self.edits[eid] = {"tensors": tensors, "operator": operator, "where": where, "params": params}
+        out = {"edit_id": eid, "operator": operator, "where": where, "params": params, "solver_info": info,
+               "changed_scalars": int(sum(np.count_nonzero(v) for v in tensors.values())),
+               "fit_on_calibration": self._offline(tensors, "calibration"),
+               "heldout_discovery": self._offline(tensors, "discovery")}
+        if W is not None:
+            out["rel_fro_norm"] = _r(np.linalg.norm(dW) / np.linalg.norm(W))
+        self._ledger({"event": "candidate", **{k: v for k, v in out.items()}})
+        return out
+
+    def compose(self, edit_ids):
+        ids = [e for e in edit_ids if e in self.edits]
+        if len(ids) < 2:
+            return {"error": "need >= 2 known edit ids"}
+        tensors = {}
+        for e in ids:
+            for n, d in self.edits[e]["tensors"].items():
+                tensors[n] = tensors.get(n, 0) + d
+        eid = "C_" + "+".join(ids)
+        self.edits[eid] = {"tensors": tensors, "operator": "compose", "where": "+".join(self.edits[e]["where"] for e in ids),
+                           "params": {"parts": ids}}
+        out = {"edit_id": eid, "parts": ids, "heldout_discovery": self._offline(tensors, "discovery")}
+        self._ledger({"event": "composition", **out})
+        return out
+
+    def list_candidates(self):
+        return {k: {"operator": v["operator"], "where": v["where"], "evaluated": "evaluation" in v} for k, v in self.edits.items()}
+
+    # ----- deterministic evaluation ---------------------------------------------------------------------------
+    def _offline(self, tensors, split):
+        T = self.target
+        meta, A = self._split(split)
+        pol, idx = self._policy(T["task"])[0], list(range(len(meta)))
+        if (split, "ref") not in self._ref:
+            self._ref[(split, "ref")] = (AL.outputs(pol, A, idx, "base"), AL.outputs(pol, A, idx, "cf"))
+        b0, c0 = self._ref[(split, "ref")]
+        b1, c1 = AL.outputs(pol, A, idx, "base", tensors), AL.outputs(pol, A, idx, "cf", tensors)
+
+        def ratio(sel):
+            num = np.concatenate([(c1[i] - b1[i])[:, meta[i]["other_rows"]].ravel() for i in sel] or [np.zeros(1)])
+            den = np.concatenate([(c0[i] - b0[i])[:, meta[i]["other_rows"]].ravel() for i in sel] or [np.zeros(1)])
+            return _r(np.linalg.norm(num) / max(np.linalg.norm(den), 1e-12)) if sel else None
+        sel = lambda arm, ph: [i for i, m in enumerate(meta) if (arm is None or m["lagging_arm"] == arm) and m["phase"] == ph]
+        return {"target_ratio": ratio(sel(T["arm"], "approach")), "untargeted_direction_ratio": ratio(sel(OTHER[T["arm"]], "approach")),
+                "protected_ratio": ratio(sel(None, "carry")), "normal_drift_rms": _r(np.sqrt(np.mean((b1 - b0) ** 2)))}
+
+    def _offline_pass(self, off):
+        c, ok = self.target["criteria"], {}
+        if self.target["objective"] == "suppress":
+            ok["target"] = off["target_ratio"] is not None and off["target_ratio"] <= c["target_ratio_max"]
+            ok["untargeted"] = off["untargeted_direction_ratio"] is None or off["untargeted_direction_ratio"] <= c["untargeted_direction_ratio_max"]
+        else:
+            ok["target"] = off["target_ratio"] is not None and off["target_ratio"] >= c["target_ratio_min"]
+        lo, hi = c["protected_ratio_range"]
+        ok["protected"] = off["protected_ratio"] is None or lo <= off["protected_ratio"] <= hi
+        ok["drift"] = off["normal_drift_rms"] <= c["normal_drift_rms_max"]
+        return ok
+
+    def evaluate(self, edit_id, closed_loop=False):
+        e = self.edits.get(edit_id)
+        if e is None:
+            return {"error": "unknown edit"}
+        off = self._offline(e["tensors"], "validation")
+        ok = self._offline_pass(off)
+        res = {"edit_id": edit_id, "split": "development_validation", "offline": off, "offline_pass": ok,
+               "offline_accept": all(ok.values())}
+        if closed_loop:
+            if not res["offline_accept"]:
+                res["closed_loop"] = {"error": "refused: offline criteria not all met"}
+            elif self.budget["closed_loop"] >= self.lim["closed_loop_evaluations"]:
+                res["closed_loop"] = {"error": "closed-loop budget exhausted"}
+            else:
+                self.budget["closed_loop"] += 1
+                res["closed_loop"] = self._closed_loop(edit_id)
+        res["accepted"] = bool(res["offline_accept"] and res.get("closed_loop", {}).get("accept", False))
+        e["evaluation"] = res
+        self.records.append(res)
+        self._ledger({"event": "evaluation", **res})
+        return res
+
+    def _closed_loop(self, edit_id, n=16, hold=60):
+        """Save the edited copy, reload it independently, run paired development-validation rollouts (nominal and
+        a hold of each arm at the target phase entry) for original and edited policies."""
+        from . import duobench as D, policy as P
+        T, e = self.target, self.edits[edit_id]
+        ck = os.path.join(ROOT, "models", TASKS[T["task"]]["policies"]["act"])
+        pol = P.load(ck, "act")[0]
+        for nme, d in e["tensors"].items():
+            P.write_tensor(pol, nme, d)
+        out_dir = os.path.join(ROOT, "models", "edited", f"g1_{T['task']}_{os.path.basename(self.log_dir)}_{edit_id}")
+        rec = P.save_edited(pol, ck, out_dir, {"edit_id": edit_id, "target": T, "operator": e["operator"],
+                                               "where": e["where"], "params": e["params"], "tensors": list(e["tensors"])})
+        pols = {"original": P.load(ck, "act"), "edited": P.load(out_dir, "act")}
+        trig = "start" if min(T["phases"]) == 0 else f"stage:{min(T['phases'])}"
+        env, rows = self._envr(T["task"]), []
+        for s in self._seeds("validation", n):
+            r = {"seed": s}
+            for name, (p, a, b) in pols.items():
+                sham = D.rollout(p, a, b, T["task"], s, env=env)
+                t0 = self._t0(sham, trig)
+                r[f"{name}_success"] = bool(sham["success"])
+                for arm in OTHER:
+                    if t0 is None:
+                        r[f"{name}_{arm}"] = None
+                        continue
+                    held = D.rollout(p, a, b, T["task"], s, hold=(arm, t0, hold), env=env)
+                    es, eh = self._events(sham), self._events(held)
+                    nx = lambda ev: next(((t, k) for t, k in ev[OTHER[arm]] if t >= t0), (None, None))
+                    (ts, ks), (th, kh) = nx(es), nx(eh)
+                    r[f"{name}_{arm}"] = (th - ts) / hold if ts is not None and th is not None and ks == kh else None
+            rows.append(r)
+        c = T["criteria"]["closed_loop"]
+        pair = lambda arm: [(x[f"original_{arm}"], x[f"edited_{arm}"]) for x in rows
+                            if x[f"original_{arm}"] is not None and x[f"edited_{arm}"] is not None]
+        tgt, unt = pair(T["arm"]), pair(OTHER[T["arm"]])
+        mo, me = np.median([o for o, _ in tgt]) if tgt else np.nan, np.median([e2 for _, e2 in tgt]) if tgt else np.nan
+        sgn = 1 if T["objective"] == "suppress" else -1
+        effect = sgn * (mo - me) / max(abs(mo), 1e-9)
+        unt_change = float(np.median([e2 - o for o, e2 in unt])) if unt else 0.0
+        drop = (sum(x["original_success"] for x in rows) - sum(x["edited_success"] for x in rows)) / max(len(rows), 1)
+        accept = bool(effect >= c["effect_min_relative"] and (T["objective"] != "suppress" or unt_change <= c["untargeted_increase_max"])
+                      and drop <= c["nominal_success_drop_max"])
+        return {"n_seeds": len(rows), "edited_checkpoint_sha256": rec["edited_sha256"], "n_pairs_target": len(tgt),
+                "median_inheritance_original": _r(mo), "median_inheritance_edited": _r(me), "relative_effect": _r(effect),
+                "untargeted_median_paired_change": _r(unt_change), "nominal_success_original": sum(x["original_success"] for x in rows),
+                "nominal_success_edited": sum(x["edited_success"] for x in rows), "accept": accept}
+
+    def _ledger(self, row):
+        with open(os.path.join(self.log_dir, "edits_ledger.jsonl"), "a") as f:
+            f.write(json.dumps({"target": self.target and {k: self.target[k] for k in ("task", "phases", "category", "objective", "arm")},
+                                **row}, default=str) + "\n")

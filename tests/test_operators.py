@@ -49,3 +49,23 @@ def test_leace_removes_linear_concept_from_selected_rows():
     cov = (Y - Y.mean(1, keepdims=True)) @ (z - z.mean()) / n
     assert np.abs(cov[rows]).max() < 1e-8               # erased rows carry no linear information about z
     assert np.allclose(dW[[0, 3, 4]], 0)
+
+
+def test_emmet_projection_neuron():
+    import numpy as np
+    from wsp import operators as O
+    rng = np.random.default_rng(1)
+    W, b = rng.normal(size=(6, 10)), rng.normal(size=6)
+    K0 = rng.normal(size=(10, 40))
+    U = O.principal(rng.normal(size=(10, 5)), 2)
+    V = 0.5 * W[[0, 1, 2]] @ U
+    dW, info = O.emmet(W, [0, 1, 2], U, V, K0, ridge=1e-9)
+    assert np.allclose((W + dW)[[0, 1, 2]] @ U, V, atol=1e-6) and not dW[3:].any()
+    # projection: protected outputs unchanged when orthogonal to the removed directions
+    Yp = np.zeros((3, 4)); Yp[0] = 1.0
+    Yt = np.zeros((3, 4)); Yt[1] = 1.0
+    dW, db, info = O.project_out(W, b, [0, 1, 2], Yt, Yp, k=1)
+    assert np.allclose(dW[0], 0) and np.allclose(dW[1], -W[1]) and info["target_energy_outside_protected"] == 1.0
+    dT, dP = np.zeros((10, 8)), np.zeros((10, 8)); dT[3] = 5.0; dP[4] = 5.0
+    dW, info = O.neuron(W, dT, dP, rng.normal(size=(10, 30)), k=1)
+    assert info["units"] == [3] and np.allclose(dW[:, 3], -W[:, 3]) and not np.delete(dW, 3, 1).any()

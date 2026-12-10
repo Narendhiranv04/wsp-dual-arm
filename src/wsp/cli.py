@@ -104,6 +104,11 @@ def main(argv=None):
     ag.add_argument("--out", required=True)
     ag.add_argument("--port", type=int, default=8080)
     ag.add_argument("--prior", help="glob of earlier session logs for the lab notebook (protocol v5)")
+    g1 = sub.add_parser("g1", help="generic agentic WSP session (protocol G1): agents choose task, phase, sites, operators")
+    g1.add_argument("--backend", choices=["groq", "llamacpp", "qwen14"], required=True)
+    g1.add_argument("--out", required=True)
+    g1.add_argument("--port", type=int, default=8091)
+    g1.add_argument("--rounds", type=int, help="refinement rounds (default: acceptance.yml budget)")
     rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
     rp.add_argument("what", choices=["compose-sweep", "bidir", "closed", "assemble", "test", "tokens"])
     rp.add_argument("--checkpoint", required=True)
@@ -121,6 +126,11 @@ def main(argv=None):
         from wsp import agentic
         notes, usage, _ = agentic.run_case(a.backend, a.task, a.checkpoint, a.out, a.port, a.prior)
         print(json.dumps({"usage": usage, "evaluator": notes.get("evaluator")}, indent=1, default=str))
+    elif a.cmd == "g1":
+        from wsp import orchestrate
+        v = orchestrate.run(a.backend, a.out, a.port, a.rounds)
+        print(json.dumps({"target": v["target"] and {k: v["target"][k] for k in ("task", "phases", "category")},
+                          "accepted": v["accepted"], "candidates": len(v["edits"])}, default=str))
     elif a.cmd == "report":
         from wsp import report
         if a.what == "compose-sweep":
