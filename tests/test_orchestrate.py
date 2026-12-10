@@ -35,17 +35,22 @@ def test_orchestrator_enforces_evaluation(monkeypatch, tmp_path):
     class FakeSession:
         def __init__(self, backend, role, tools, log, budget=None, port=0):
             self.role, self.tools = role, tools
+            self.messages, self.used, self.budget = [], {"calls": 0, "tool_calls": 0}, {}
 
         def _log(self, *a):
             pass
 
         def run(self, msg):
+            self.messages += [{"role": "user", "content": msg},
+                              {"role": "assistant", "tool_calls": [{"id": "c1", "function": {"name": "baseline"}}]},
+                              {"role": "tool", "tool_call_id": "c1", "content": "{}"}]
             script.get(self.role, lambda s: None)(self)
-            return ("accept E01_x" if self.role == "evaluator" else "{}"), {"calls": 1}
+            return ("accept E01_x" if self.role == "evaluator" else "" if self.role == "analyst" else "{}"), {"calls": 1}
 
     monkeypatch.setattr(agent, "Session", FakeSession)
     v = O.run("llamacpp", str(tmp_path), rounds=1)
     assert lab.calls == [("E01_x", False), ("E01_x", True)]      # evaluator skipped the tool: harness ran both
     assert v["accepted"] == ["E01_x"] and "deterministic" in v["notes"]["evaluator"]
+    assert v["notes"]["analyst"].startswith("[orchestrator digest")
     assert set(O.SPECS) == set(sum(O.ROLE_TOOLS.values(), []))
     assert "edit" not in O.ROLE_TOOLS["evaluator"] and "declare_target" not in O.ROLE_TOOLS["programmer"]

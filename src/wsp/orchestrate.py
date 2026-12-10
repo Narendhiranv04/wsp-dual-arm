@@ -106,7 +106,7 @@ def run(backend, log_dir, port=8091, rounds=None):
     order = ["analyst", "investigator", "investigator#lock", "programmer", "evaluator"]
     for r in range(int(rounds if rounds is not None else lim["refine_rounds"])):
         order += [f"programmer#{r + 2}", f"evaluator#{r + 2}"]
-    last_eval = None
+    last_eval, sessions = None, {}
     for step in order:
         role = step.split("#")[0]
         if step == "investigator#lock" and lab.target is not None:
@@ -122,15 +122,23 @@ def run(backend, log_dir, port=8091, rounds=None):
         if role == "programmer":
             first = "#" not in step
             lab.round_cap = lim["first_round_edits"] if first else lab.budget["candidate_edits"] + lim["edits_per_refine"]
-        s = agent.Session(backend, role, tools_for(lab, role), log, budget={"calls": lim["agent_calls_per_role"]}, port=port)
-        extra = ""
-        if step == "investigator#lock":
-            extra = " You have not locked a target. Decide now from the evidence above and call declare_target."
-        elif role == "programmer":
-            extra = f" You may register up to {lab.round_cap - lab.budget['candidate_edits']} candidate edits in this round."
-        ctx = BRIEF + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
-        text, used = s.run(ctx + "\n\nTask for you: " + PROMPTS[role] + extra)
-        notes[step], usage[step] = (text or "")[:3000], dict(used)
+        if step == "investigator#lock":   # same conversation: the investigator keeps its own evidence
+            s = sessions["investigator"]
+            s.budget["calls"], s.budget["tool_calls"] = s.used["calls"] + 4, s.used["tool_calls"] + 2
+            text, used = s.run("You have not called declare_target. Decide now from your own evidence above (no new "
+                               "probes needed): call declare_target once, then return the JSON.")
+        else:
+            s = sessions[role] = agent.Session(backend, role, tools_for(lab, role), log,
+                                               budget={"calls": lim["agent_calls_per_role"]}, port=port)
+            extra = ""
+            if role == "programmer":
+                extra = f" You may register up to {lab.round_cap - lab.budget['candidate_edits']} candidate edits in this round."
+            ctx = BRIEF + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
+            text, used = s.run(ctx + "\n\nTask for you: " + PROMPTS[role] + extra)
+        if not (text or "").strip():
+            text = "[orchestrator digest: the role returned no final text]\n" + digest(s)
+            s._log("orchestrator", {"action": "digest substituted for empty final answer"})
+        notes[step], usage[step] = text[:3000], dict(used)
         if role == "evaluator":
             last_eval = step
             enforce(lab, text or "", s, notes, step)
@@ -140,6 +148,17 @@ def run(backend, log_dir, port=8091, rounds=None):
     with open(os.path.join(log_dir, f"verdict_{backend}.json"), "w") as f:
         json.dump(verdict, f, indent=1, default=str)
     return verdict
+
+
+def digest(session, n=8, width=360):
+    """Last tool calls and results of a role (used when it returns no final text), oldest first."""
+    calls, out = {}, []
+    for m in session.messages:
+        for c in m.get("tool_calls") or []:
+            calls[c["id"]] = f'{c["function"]["name"]}({c["function"].get("arguments", "")})'
+        if m.get("role") == "tool":
+            out.append(f'{calls.get(m.get("tool_call_id"), "tool")} -> {m["content"][:width]}')
+    return "\n".join(out[-n:])
 
 
 def enforce(lab, text, session, notes, step):
