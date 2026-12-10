@@ -43,4 +43,4 @@ duobench:
       2: {name: transfer, categories: [C2], attributes: [event_ordering], status: declared}
       3: {name: place_and_retract, categories: [C1], attributes: [], status: declared}
     policies: {act: RobotControlStack__duobench-act-sim-transfer_cube@e3ffeef1cfa535fd3107444adb9e91d94bf04e14}
-    admission: {act: "pending: 0/20 so far, 18/20 stall at stage 0 (single-arm pick), published 10.0%"}
+    admission: {act: "diagnostic only: 3/60 (seeds 100-159; published 10.0%); 44/60 never reach stage 1 - the giver grasps (sim is_grasped, median 3.6 s) but the cube never rises 1.2 cm (upstream lift check), a single-arm capability failure; the receiver still grasps (median 8.8 s) and the giver opens 0.3-0.6 s after it in 57/59, so release-after-receiver-contact (C2) is testable by intervention, success-based edit evaluation is not"}
