@@ -51,14 +51,14 @@ aloha:   # Gym-ALOHA (dual 6-DoF ViperX, MuJoCo); stages = dense reward levels (
       2: {name: giver_lifts, categories: [C2], attributes: [event_ordering, relative_pose], status: declared}
       3: {name: receiver_contacts_while_held, categories: [C2, C4], attributes: [event_ordering, relative_pose, role_assignment], status: verified}
     policies: {act: lerobot__act_aloha_sim_transfer_cube_human@27aff44aa5fdde6442ecfbb38cfa41d6a8edbd4f}
-    admission: {act: "41/50 (seeds 100-149, native 100-step chunks; published 83% over 500); paired holds: giver (right) held 1 s after lift -> 6/41 success (receiver does not wait; also 6/40 with 25-step chunks, so not an open-loop artefact); receiver held 1 s -> 36/41 (32/40 at 25-step chunks)"}
+    admission: {act: "41/50 (seeds 100-149, native 100-step chunks; published 83% over 500). Holds at stage 2 under the replan-on-release executor (protocol G2.1; matched shams = nominal + one extra query at the release step, 41/41): giver (right) held 1 s -> 31/41, 2 s -> 19/41; receiver (left) held 1 s -> 17/41, 2 s -> 6/41. In all 24 failed 1 s receiver holds the receiver never contacts the cube again and the giver later opens and drops it (cause open: receiver re-acquisition vs giver releasing without receiver contact). SUPERSEDED fixed-clock numbers (G1/G2, confounded by the release jump of the held arm's command): giver 1 s 6/41, 2 s 0/41; receiver 1 s 36/41 (the receiver's catch-up jump masked its failure)."}
   insertion:
     phases:
       1: {name: both_touch, categories: [C1], attributes: [], status: declared}
       2: {name: both_grasp, categories: [C1], attributes: [], status: declared}
       3: {name: peg_touches_socket, categories: [C3, C4], attributes: [relative_pose, physical_coupling], status: declared}
     policies: {act: lerobot__act_aloha_sim_insertion_human@e133f1d5f02dac41ee9611fe089b46948aabb23f}
-    admission: {act: "13/50 (seeds 100-149); the checkpoint's eval_info.json duplicates the transfer_cube file, so no published insertion rate is used; 1 s holds at start or stage 2 change success little except right-held at stage 2 (0/13)"}
+    admission: {act: "13/50 (seeds 100-149); the checkpoint's eval_info.json duplicates the transfer_cube file, so no published insertion rate is used. Replan-on-release 1 s holds vs matched shams (13 nominal successes): start left 4 vs 6, start right 4 vs 6, stage-2 left 2 vs 7, stage-2 right 8 vs 7; the matched shams themselves drop to about half, so this policy is sensitive to its query schedule (an executor/temporal-abstraction property, not a coordination effect). SUPERSEDED fixed-clock: right-held at stage 2 0/13 (release-jump artefact)."}
 robotwin:   # RoboTwin 2.0 (SAPIEN, aloha_agilex, joint control); native closed loop via the XPolicyLab websocket server
   lift_pot:
     policies: {pi05: "RoboTwin2.0_pi05_aloha@3dc3b798668feb99ac61cc9086d84cbcc3d79186 (cotrain, step 29999; config pi05_base_aloha_full_sim_* inferred, see src/wsp/robotwin_pi05.py)"}

@@ -28,7 +28,8 @@ SPECS = {
     "baseline": ("Nominal rollouts on discovery seeds: success, stage reached, stage-entry and grasp times, collisions.",
                  {"task": TASK, "n": I}, ["task"]),
     "intervene": ("Physical intervention: hold one arm for duration_s from a trigger (start | stage:<k> | grasp:<arm> "
-                  "| release:<arm>); the other arm's next-event delay (inheritance), stage delays, success.",
+                  "| release:<arm>); the other arm's next-event delay (inheritance), stage delays, success, each relative to "
+                  "the protocol's sham (matched sham under replan_on_release).",
                   {"task": TASK, "arm": ARM, "trigger": S, "duration_s": N, "n": I, "executed_steps": {"type": "integer",
                    "description": "executor diagnostic: actions executed per policy query (re-planning frequency / "
                    "reaction latency test); default = the policy's own"}}, ["task", "arm"]),
@@ -114,11 +115,20 @@ BRIEF = ("Agentic weight-space programming of bimanual coordination in frozen pr
          "forward-only edits of existing weights (no training, no gradients). Coordination categories per task phase: "
          "C1 independent, C2 event-dependent/sequential, C3 symmetric spatial, C4 asymmetric, C5 conflict-aware, C6 "
          "adaptive. Suppress unnecessary cross-arm dependence or strengthen necessary dependence, preserving the rest. "
-         "Fixed criteria per objective (protocol {protocol}): {criteria}")
+         "Fixed criteria per objective (protocol {protocol}): {criteria}{executor}")
+
+EXECUTOR = (" Hold executor (replan_on_release): a held arm's frozen command is released by re-querying the policy and "
+            "executing the fresh chunk from its first step; every held run is compared with a matched sham (same seed, "
+            "no hold, one extra query at the release step). Earlier fixed-clock hold results (protocols G1/G2) were "
+            "confounded by a release jump of the held arm's command and must not be used as evidence. A failure under a "
+            "hold is a candidate for causal investigation (it may be perception, executor, physical or missing "
+            "competence), not automatically a learned coordination failure; report_unsuitable is a valid outcome.")
 
 
 def brief(protocol):
-    return BRIEF.format(protocol=protocol, criteria=json.dumps({o: LB.criteria(protocol, o) for o in ("suppress", "strengthen")}))
+    ex = EXECUTOR if LB.PROTOCOLS[protocol].get("hold_executor") == "replan_on_release" else ""
+    return BRIEF.format(protocol=protocol, criteria=json.dumps({o: LB.criteria(protocol, o) for o in ("suppress", "strengthen")}),
+                        executor=ex)
 
 
 def tools_for(lab, role):
