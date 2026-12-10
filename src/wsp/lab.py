@@ -408,7 +408,17 @@ class Lab:
             return {"error": f"not locked: fewer than {MIN_PAIRS} target or protected pairs in {short} for delayed arm "
                              f"{arm} at phases {phases}; choose phases/arm where pairs exist", "pair_counts": counts}
         self.target, self._ref = target, {}
-        return {"locked": self.target, "pair_counts": counts}
+        out = {"locked": self.target, "pair_counts": counts}
+        if objective == "strengthen":   # sign of the learned response before any edit (discovery pairs, no edit applied)
+            w0 = self._offline({}, "discovery")["target_wait_original"]
+            out["target_wait_original_discovery"] = w0
+            if w0 is not None and w0 <= self.target["criteria"].get("wait_original_min", 0.0):
+                out["warning"] = ("the original response of the other arm to this delay does not wait (target_wait_original "
+                                  f"{w0} <= {self.target['criteria'].get('wait_original_min', 0.0)}): amplifying it amplifies "
+                                  "the failure and no strengthen edit can pass the waiting criterion. The missing behaviour is "
+                                  "a response the policy does not express here; consider report_unsuitable (e.g. "
+                                  "missing_competence / context_selection) rather than edits.")
+        return out
 
     def _split(self, split, task=None, phases=None):
         """(meta relabelled to target/protected, arrays) for the locked target or an explicit (task, phases)."""

@@ -9,8 +9,10 @@ def test_lock_refused_without_target_pairs(tmp_path):
         L.pairs[("carry_pot", split)] = (meta, None)
     r = L.declare_target("carry_pot", [1], "C3", "strengthen", "left")
     assert "error" in r and L.target is None and r["pair_counts"]["discovery"]["target"] == 0
+    L._offline = lambda tensors, split: {"target_wait_original": -0.2}
     r = L.declare_target("carry_pot", [2], "C3", "strengthen", "left")
     assert r["locked"]["phases"] == [2] and L.target is not None
+    assert r["target_wait_original_discovery"] == -0.2 and "warning" in r
 
 
 def test_empty_and_duplicate_edits_not_registered(tmp_path):
