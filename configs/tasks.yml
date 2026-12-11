@@ -51,6 +51,8 @@ aloha:   # Gym-ALOHA (dual 6-DoF ViperX, MuJoCo); stages = dense reward levels (
       2: {name: giver_lifts, categories: [C2], attributes: [event_ordering, relative_pose], status: declared}
       3: {name: receiver_contacts_while_held, categories: [C2, C4], attributes: [event_ordering, relative_pose, role_assignment], status: verified}
     policies: {act: lerobot__act_aloha_sim_transfer_cube_human@27aff44aa5fdde6442ecfbb38cfa41d6a8edbd4f}
+    g3_admitted:   # protocol G4.1 (2026-12-11): receiver (left) lag at stage 2, C2 strengthen (giver releases only after receiver contact)
+      act: [{arm: left, phases: [2], category: C2, objective: strengthen, protocol: G4.1, hold_s: 1.0, evidence: "docs/03_METHOD.md (G4.1 confirmation, validation seeds 300-349)"}]
     admission: {act: "41/50 (seeds 100-149, native 100-step chunks; published 83% over 500). Holds at stage 2 under the replan-on-release executor (protocol G2.1; matched shams = nominal + one extra query at the release step, 41/41): giver (right) held 1 s -> 31/41, 2 s -> 19/41; receiver (left) held 1 s -> 17/41, 2 s -> 6/41. In all 24 failed 1 s receiver holds the receiver never contacts the cube again and the giver later opens and drops it (cause open: receiver re-acquisition vs giver releasing without receiver contact). SUPERSEDED fixed-clock numbers (G1/G2, confounded by the release jump of the held arm's command): giver 1 s 6/41, 2 s 0/41; receiver 1 s 36/41 (the receiver's catch-up jump masked its failure)."}
   insertion:
     phases:

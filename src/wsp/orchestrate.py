@@ -115,7 +115,7 @@ BRIEF = ("Agentic weight-space programming of bimanual coordination in frozen pr
          "forward-only edits of existing weights (no training, no gradients). Coordination categories per task phase: "
          "C1 independent, C2 event-dependent/sequential, C3 symmetric spatial, C4 asymmetric, C5 conflict-aware, C6 "
          "adaptive. Suppress unnecessary cross-arm dependence or strengthen necessary dependence, preserving the rest. "
-         "Fixed criteria per objective (protocol {protocol}): {criteria}{executor}")
+         "Fixed criteria per objective (protocol {protocol}): {criteria}{executor}{admitted}")
 
 EXECUTOR = (" Hold executor (replan_on_release): a held arm's frozen command is released by re-querying the policy and "
             "executing the fresh chunk from its first step; every held run is compared with a matched sham (same seed, "
@@ -127,7 +127,9 @@ EXECUTOR = (" Hold executor (replan_on_release): a held arm's frozen command is 
 
 def brief(protocol):
     ex = EXECUTOR if LB.PROTOCOLS[protocol].get("hold_executor") == "replan_on_release" else ""
-    return BRIEF.format(protocol=protocol, criteria=json.dumps({o: LB.criteria(protocol, o) for o in ("suppress", "strengthen")}),
+    adm = (" Under this protocol declare_target accepts only targets admitted beforehand (list_tasks: admitted_targets, "
+           "with their evidence and hold length); investigate within them." if LB.PROTOCOLS[protocol].get("admission") else "")
+    return BRIEF.format(admitted=adm, protocol=protocol, criteria=json.dumps({o: LB.criteria(protocol, o) for o in ("suppress", "strengthen")}),
                         executor=ex)
 
 

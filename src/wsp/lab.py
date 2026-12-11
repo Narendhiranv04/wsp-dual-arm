@@ -238,7 +238,8 @@ class Lab:
     # ----- task selection and behavioural diagnosis ----------------------------------------------------------
     def list_tasks(self):
         return {t: {"phases": v["phases"], "admission": v.get("admission"), "policies": list(v["policies"]),
-                    "editable": self.kind} for t, v in TASKS.items()}
+                    "editable": self.kind, "admitted_targets": (v.get("g3_admitted") or {}).get(self.kind) or []}
+                for t, v in TASKS.items()}
 
     @_cached
     def baseline(self, task, n=10, policy=None):
@@ -921,6 +922,11 @@ class Lab:
 
     def _closed_loop(self, edit_id, n=16, hold=None, split="validation"):
         from . import closedloop as CL
+        if hold is None and self.target:            # an admitted target fixes its hold length (e.g. ALOHA receiver lag 1 s)
+            T = self.target
+            adm = [a for a in (TASKS[T["task"]].get("g3_admitted") or {}).get(self.kind) or []
+                   if a["arm"] == T["arm"] and sorted(a["phases"]) == sorted(T["phases"]) and a.get("hold_s")]
+            hold = int(round(float(adm[0]["hold_s"]) * self._hz(T["task"]))) if adm else None
         return CL.closed_loop(self, edit_id, n=n, hold=hold, split=split)
 
     def _cl_score(self, rows, T, c, reps):
