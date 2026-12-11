@@ -409,12 +409,32 @@ def drop_summary(rows, held_arm):
     return out
 
 
-def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening"):
+def _checkpoint_edit(L, task, path):
+    """Edit = parameter differences of a saved edited checkpoint against the task's original (no refit)."""
+    import torch
+    from . import policy as P
+    p0 = L._policy(task)[0]
+    pe = P.load(path, L.kind, device="cpu")[0]
+    q = dict(p0.named_parameters())
+    ed = {}
+    with torch.no_grad():
+        for n_, t in pe.named_parameters():
+            d = t.double() - q[n_].detach().double().cpu()
+            if torch.any(d != 0):
+                ed[n_] = d.numpy()
+    del pe
+    return ed, {"composed_from": os.path.basename(path.rstrip("/")), "tensors": len(ed)}
+
+
+def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening", edited=None):
     """Mechanism diagnostic of a fixed composed edit (no selection): per seed, nominal (sham) and `arm` held
     `seconds` at the target stage entry (replan executor, matched sham), original vs edited, with each arm's
     grasp/release event times, stage onsets and the final stage, so the behavioural change can be named."""
     D, (p, a, b), env, hor = L._plat(task), L._policy(task), L._envr(task), L._horizon(task)
-    _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
+    if edited:
+        ed, meta = _checkpoint_edit(L, task, edited)
+    else:
+        _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
     hold, trig, rows = int(round(float(seconds) * L._hz(task))), f"stage:{min(int(x) for x in phases)}", {}
     import torch
 
@@ -645,6 +665,7 @@ def main():
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
+    ap.add_argument("--edited", help="events: a saved edited checkpoint dir (edit = its parameter differences)")
     ap.add_argument("--split", default="screening", help="control/events: seed split (validation = confirmation)")
     ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
     ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")
@@ -675,7 +696,7 @@ def main():
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
         elif a.what == "events":
-            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split)
+            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split, a.edited)
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, (a.tensors or [None])[0], a.strength, a.n or 30, a.cal_scenes,
                           composed=a.composed, hold_s=a.seconds if a.composed else None, split=a.split)
