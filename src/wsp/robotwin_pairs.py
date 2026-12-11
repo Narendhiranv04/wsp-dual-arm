@@ -1,8 +1,11 @@
 """RoboTwin 2.0 counterfactual observation pairs for the WSP lab (frozen inference only; nothing trains).
 
-Client side (RoboTwin env, from the RoboTwin checkout, against the unchanged XPolicyLab policy server): for each lab
-seed of a split (RoboTwin seed = SEED_OFFSET + lab seed, so discovery 100-149 are the coordination-probe scenes
-200000-200049), run the upstream expert check, then one nominal closed-loop episode. Every `every` steps and at
+Client side (RoboTwin env, from the RoboTwin checkout, against the unchanged XPolicyLab policy server): lab seed
+lo + i of a split is the i-th RoboTwin seed of the split's own range [rt_base(lo), +RT_SPAN) that passes the upstream
+expert check (RoboTwin's evaluation convention; only ~1/4 of lift_pot seeds pass, so 50 consecutive seeds would give
+~13 scenes per split). Discovery starts at 200000, the coordination-probe scenes. Eligibility is cached per RoboTwin
+seed (`<task>_eligible.jsonl`), so the mapping is fixed and reproducible; a seed that hangs twice is recorded. Then
+one nominal closed-loop episode. Every `every` steps and at
 every ground-truth stage onset, the observation the client would send (`robotwin_obs_to_xpolicylab`) is captured
 for the true state (base) and for counterfactuals in which only one arm's joints and gripper are set to its own
 state `lag` steps earlier (rendered, then the exact state is restored before the next physics step). Unsuccessful
@@ -23,9 +26,25 @@ import numpy as np
 
 from .robotwin_hold import _upstream, layout
 
-SEED_OFFSET = 199900
 ARMS = ("left", "right")
-SPLITS = {"discovery": (100, 150), "calibration": (200, 250), "validation": (300, 350)}
+SPLITS = {"discovery": (100, 150), "calibration": (200, 250), "validation": (300, 350), "final_test": (1000, 1100)}
+RT_SPAN = 1000          # RoboTwin seeds reserved per split: [rt_base(lo), rt_base(lo) + RT_SPAN), disjoint for lo >= 100 apart
+
+
+def rt_base(lo):
+    """First RoboTwin seed of the split starting at lab seed `lo` (discovery 100 -> 200000, the probe scenes)."""
+    return 199000 + 10 * lo
+
+
+def load_eligible(path):
+    return {x["robotwin_seed"]: x["eligible"] for x in map(json.loads, open(path))} if os.path.exists(path) else {}
+
+
+def lab_to_robotwin(split, elig):
+    """Lab seed -> RoboTwin seed: lab seed lo + i is the i-th expert-eligible RoboTwin seed of the split's range."""
+    lo, hi = SPLITS[split]
+    ok = [r for r in range(rt_base(lo), rt_base(lo) + RT_SPAN) if elig.get(r)]
+    return dict(zip(range(lo, hi), ok))
 
 
 def arm_index(robot, arm):
@@ -147,38 +166,64 @@ def main(argv=None):
     rd = len(args["right_embodiment_config"]["arm_joints_name"][1])
     lay, client = layout(ld, rd), E.build_policy_client(usr)
     os.makedirs(a.out, exist_ok=True)
-    done = 0
-    for s in range(*SPLITS[a.split]):
-        if done >= a.n:
+    lo, hi = SPLITS[a.split]
+    cache = os.path.join(a.out, f"{a.task}_eligible.jsonl")       # expert eligibility per RoboTwin seed (fixed)
+    elig = load_eligible(cache)
+
+    def tries(rs, bump=False):              # attempts per RoboTwin seed; a hang is infrastructural: retried once
+        f = os.path.join(a.out, f"{a.task}_rt{rs}.attempt")
+        n = int(open(f).read() or 0) if os.path.exists(f) else 0
+        if bump:
+            open(f, "w").write(str(n + 1))
+        return n
+
+    def settle(rs):
+        f = os.path.join(a.out, f"{a.task}_rt{rs}.attempt")
+        if os.path.exists(f):
+            os.remove(f)
+
+    done, i = 0, 0
+    for rs in range(rt_base(lo), rt_base(lo) + RT_SPAN):
+        if done >= a.n or lo + i >= hi:
             break
+        if elig.get(rs) is False:
+            continue
+        s, hung = lo + i, tries(rs) >= 2          # lab seed = index of this eligible RoboTwin seed in the split
         g = os.path.join(a.out, f"{a.task}_{a.split}_s{s}")
-        if os.path.exists(g + ".pkl.gz"):
-            done += 1
+        if elig.get(rs) and (os.path.exists(g + ".pkl.gz") or os.path.exists(g + ".nosuccess")):
+            i, done = i + 1, done + os.path.exists(g + ".pkl.gz")
             continue
-        if os.path.exists(g + ".nosuccess"):
+        if hung:
+            if rs in elig:
+                open(g + ".nosuccess", "w").write("client hung on this seed twice\n")
+                i += 1
+            else:
+                elig[rs] = False
+                open(cache, "a").write(json.dumps({"robotwin_seed": rs, "eligible": False,
+                                                   "note": "hung twice during the expert check"}) + "\n")
             continue
-        if os.path.exists(g + ".attempt"):                       # a previous run hung on this seed (watchdog restart)
-            open(g + ".nosuccess", "w").write("client hung on this seed\n")
-            continue
-        open(g + ".attempt", "w").close()
-        rs = SEED_OFFSET + s
+        tries(rs, bump=True)
         try:                                                       # upstream expert check (seed eligibility)
             env.setup_demo(now_ep_num=0, seed=rs, is_test=True, **args)
             info = env.play_once()
-            ok = env.plan_success and env.check_success()
+            ok = bool(env.plan_success and env.check_success())
             env.close_env()
         except Exception:
             E.safe_close_env(env)
             ok, info = False, None
-        rec = None
-        if ok:
-            instr = E.build_instruction(args, info, usr["instruction_type"], a.n, rs)
-            rec = record(E, env, args, client, a.task, rs, instr, tuple(a.lags), a.every)
-        os.remove(g + ".attempt")
-        if rec is None or not rec["success"] or not rec["captures"]:
+        if rs not in elig:
+            elig[rs] = ok
+            open(cache, "a").write(json.dumps({"robotwin_seed": rs, "eligible": ok}) + "\n")
+        if not ok:
+            settle(rs)
+            continue
+        i += 1
+        instr = E.build_instruction(args, info, usr["instruction_type"], a.n, rs)
+        rec = record(E, env, args, client, a.task, rs, instr, tuple(a.lags), a.every)
+        settle(rs)
+        if not rec["success"] or not rec["captures"]:
             open(g + ".nosuccess", "w").close()
-            print(json.dumps({"seed": s, "robotwin_seed": rs, "eligible": ok, "success": bool(rec and rec["success"])}),
-                  flush=True)
+            print(json.dumps({"seed": s, "robotwin_seed": rs, "success": bool(rec["success"])}), flush=True)
             continue
         rec.update(seed=s, robotwin_seed=rs, task=a.task, instruction=instr, layout={k: [v.start, v.stop]
                                                                                        for k, v in lay.items()})

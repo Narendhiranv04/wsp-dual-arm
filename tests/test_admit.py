@@ -183,7 +183,11 @@ def test_robotwin_hold_layout_and_grasp_trigger():
 def test_robotwin_pairs_seed_map_and_counterfactual_restores_state():
     import numpy as np
     from wsp import robotwin_pairs as RP
-    assert RP.SEED_OFFSET + RP.SPLITS["discovery"][0] == 200000          # discovery = the coordination-probe scenes
+    assert RP.rt_base(RP.SPLITS["discovery"][0]) == 200000               # discovery = the coordination-probe scenes
+    spans = sorted((RP.rt_base(lo), RP.rt_base(lo) + RP.RT_SPAN) for lo, _ in RP.SPLITS.values())
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))            # RoboTwin seed ranges are disjoint
+    m = RP.lab_to_robotwin("discovery", {200000: False, 200001: True, 200002: False, 200003: True})
+    assert m == {100: 200001, 101: 200003}                                # lab seed i = i-th eligible seed
 
     class Ent:
         def __init__(self):
