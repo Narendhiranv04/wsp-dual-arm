@@ -390,7 +390,14 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
     w0 = L._offline({}, "discovery")["scene_wait_original"]["mean"]
     sgn = 1.0 if w0 is None or w0 >= 0 else -1.0
     units, diag = {}, {}
-    for t in tensors or LB.COMPAT:
+    cache = os.path.join(L.log_dir, f"units_{task}_{arm}_{'-'.join(map(str, phases))}_{PROTO}_cal"
+                                    f"{'-'.join(str(x) for x in sorted({int(m['seed']) for m in mc}))[:60]}.npz")
+    if os.path.exists(cache):          # unit edits depend only on the calibration scenes: reuse (held-out diag of 1st run)
+        z = np.load(cache, allow_pickle=True)
+        meta_c = json.loads(str(z["meta"]))
+        units = {t: (meta_c["pnames"][t], z[t]) for t in meta_c["pnames"]}
+        diag = {t: {**v, "scored_on": "first run's held-out scenes (cached unit edit)"} for t, v in meta_c["diag"].items()}
+    for t in [] if units else (tensors or LB.COMPAT):
         try:
             Ktc, Kpc, Kbc, orow = _keys(L, pol, mc, Ac, arm, t)
             Ktd, Kpd, Kbd, _ = _keys(L, pol, md, Ad, arm, t)
@@ -409,6 +416,9 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
         diag[t] = {k: inf.get(k) for k in ("heldout_share_reached", "heldout_leakage_protected", "heldout_leakage_normal",
                                            "rel_norm")}
         print(t, json.dumps(diag[t]), flush=True)
+    if not os.path.exists(cache):
+        np.savez(cache, meta=json.dumps({"pnames": {t: u[0] for t, u in units.items()}, "diag": diag}),
+                 **{t: u[1] for t, u in units.items()})
     idx = list(range(len(mc)))
     it = [i for i, m in enumerate(mc) if m["lagging_arm"] == arm and m["phase"] == "approach"]
     ip = [i for i, m in enumerate(mc) if m["phase"] == "carry"]
