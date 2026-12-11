@@ -178,3 +178,40 @@ def test_robotwin_hold_layout_and_grasp_trigger():
     assert grasp_step(exe, lay) == 63                                         # both within 20% of their minimum
     exe[:, 13] = 1.0
     assert grasp_step(exe, lay) is None                                       # a gripper that never closes
+
+
+def test_robotwin_pairs_seed_map_and_counterfactual_restores_state():
+    import numpy as np
+    from wsp import robotwin_pairs as RP
+    assert RP.SEED_OFFSET + RP.SPLITS["discovery"][0] == 200000          # discovery = the coordination-probe scenes
+
+    class Ent:
+        def __init__(self):
+            self.q, self.v, self.j = np.arange(6.0), np.ones(6), [f"j{i}" for i in range(6)]
+        get_active_joints = lambda self: self.j
+        get_qpos = lambda self: self.q.copy()
+        get_qvel = lambda self: self.v.copy()
+        def set_qpos(self, q): self.q = np.asarray(q, float).copy()
+        def set_qvel(self, v): self.v = np.asarray(v, float).copy()
+
+    class Rob:
+        def __init__(self):
+            e = Ent()
+            self.left_entity = self.right_entity = e
+            self.left_arm_joints, self.right_arm_joints = ["j0", "j1"], ["j3", "j4"]
+            self.left_gripper, self.right_gripper = [("j2", 1.0, 0.0)], [("j5", 1.0, 0.0)]
+            self.left_gripper_val = self.right_gripper_val = 1.0
+
+    class Env:
+        def __init__(self):
+            self.robot = Rob()
+        def get_obs(self):
+            return {"q": self.robot.left_entity.get_qpos(), "gl": self.robot.left_gripper_val}
+        _update_render = lambda self: None
+
+    env = Env()
+    donor = (np.array([10.0, 11.0, 12.0]), 0.2)
+    assert np.allclose(RP.arm_state(env.robot, "left")[0], [0, 1, 2])
+    o = RP.counterfactual_obs(env, "left", donor)
+    assert np.allclose(o["q"], [10, 11, 12, 3, 4, 5]) and o["gl"] == 0.2              # only the left arm moved
+    assert np.allclose(env.robot.left_entity.q, np.arange(6.0)) and env.robot.left_gripper_val == 1.0   # restored
