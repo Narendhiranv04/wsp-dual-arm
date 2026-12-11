@@ -313,8 +313,26 @@ def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split
             "closed_loop": cl}
 
 
+def action_level(sweeps, need, c):
+    """G4 editability: (edit, strength) pairs passing on the selection scenes (first sweep, held-out 1-8) AND
+    unchanged on the fresh scenes (second sweep, 9-16): drift, protected ratio, waiting gain CI > 0 and mean >= need."""
+    lo, hi = c["protected_ratio_range"]
+    ok = lambda r: (r["normal_drift_rms"] is not None and r["normal_drift_rms"] <= c["drift_max"]
+                    and (r["protected_ratio"] is None or lo <= r["protected_ratio"] <= hi)
+                    and r["scene_wait_gain"]["mean"] is not None and r["scene_wait_gain"]["mean"] >= need
+                    and r["scene_wait_gain"]["ci95"][0] > 0)
+    if len(sweeps) < 2:
+        return {"passing": [], "required_gain": need, "note": "needs sweeps on held-out 1-8 and fresh 9-16 scenes"}
+    sel, fresh = sweeps[0]["strength_sweep"], sweeps[1]["strength_sweep"]
+    passing = [{"edit": e, "strength": st, "selection": sel[e][st], "fresh": fresh[e][st]}
+               for e in sel for st in sel[e] if e in fresh and st in fresh[e] and ok(sel[e][st]) and ok(fresh[e][st])]
+    return {"passing": passing, "required_gain": need,
+            "selection_scenes": sweeps[0]["heldout_scenes"], "fresh_scenes": sweeps[1]["heldout_scenes"]}
+
+
 def verdict(files):
-    """Apply the fixed G3 admission criteria to the probe outputs of one (task, policy, arm, phases) target."""
+    """Apply the fixed admission criteria (G3/G3.1: tensor-level linear feasibility; G4: action-level editability) to
+    the probe outputs of one (task, policy, arm, phases) target."""
     c, P = LB.PROTOCOLS[PROTO]["admission"], {}
     for f in files:
         d = json.load(open(f))
@@ -328,9 +346,18 @@ def verdict(files):
     checks = {"competence": bool(comp and comp["rate"] >= c["nominal_success_min"]),
               "scenes": bool(co and co["scenes"] >= c["min_scenes"]),
               "reproducible_failure": bool(co and ci_ok(co["failure_gap"], c["failure_gap_min"])),
-              "physical_oracle": bool(co and ci_ok(co["oracle_recovery"], c["oracle_recovery_min"])),
-              "linear_feasibility": bool(feas)}
-    return {"criteria": c, "checks": checks, "admitted": all(checks.values()), "feasible_tensors": feas,
+              "physical_oracle": bool(co and ci_ok(co["oracle_recovery"], c["oracle_recovery_min"]))}
+    extra = {}
+    if c.get("editability") == "action_level":            # G4: behaviour-level editability, leakage reported only
+        sweeps = sorted((d for d in [json.load(open(f)) for f in files] if d.get("strength_sweep")),
+                        key=lambda d: min(d["heldout_scenes"]))
+        key = f'{(co or fe or {}).get("task")}/{(co or {}).get("held_arm") or (fe or {}).get("arm")}'
+        need = max(c["wait_gain_min"], float((c.get("required_gain") or {}).get(key, 0.0)))
+        extra = action_level(sweeps, need, c)
+        checks["action_level_editability"] = bool(extra["passing"])
+    else:
+        checks["linear_feasibility"] = bool(feas)
+    return {"criteria": c, "checks": checks, "admitted": all(checks.values()), "feasible_tensors": feas, **extra,
             "best_tensor": best[0], "signed_response": (P.get("response") or {}).get("scene_wait"),
             "inputs": [os.path.basename(f) for f in files]}
 
@@ -353,7 +380,7 @@ def main():
     ap.add_argument("--strength", type=float, help="control: relative target change of the fixed edit")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--protocol", default="G3", choices=[k for k in LB.PROTOCOLS if k.startswith("G3")])
+    ap.add_argument("--protocol", default="G3", choices=[k for k in LB.PROTOCOLS if k[:2] in ("G3", "G4")])
     a = ap.parse_args()
     global PROTO
     PROTO = a.protocol

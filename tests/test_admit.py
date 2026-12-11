@@ -114,3 +114,26 @@ def test_partial_wait_hold_scales_partner_increments():
         r = list(range(js.start, js.stop)) + [gi]
         ex[r] = last[r] + (1.0 - alpha) * (raw[r] - prev[r])
         assert np.allclose(ex[r], want) and np.allclose(ex[:3], 1.0)
+
+
+def test_g4_action_level_editability_needs_selection_and_fresh_pass():
+    from wsp import admit as AD
+    c = {"drift_max": 0.06, "protected_ratio_range": [0.8, 1.25]}
+    r = lambda g, lo, d, p=1.0: {"scene_wait_gain": {"mean": g, "ci95": [lo, g + 0.05]}, "normal_drift_rms": d,
+                                 "protected_ratio": p}
+    sel = {"heldout_scenes": [100], "strength_sweep": {"e": {"1.0": r(0.12, 0.05, 0.04), "2.0": r(0.2, 0.1, 0.07)}}}
+    fresh = {"heldout_scenes": [111], "strength_sweep": {"e": {"1.0": r(0.11, 0.02, 0.05), "2.0": r(0.2, 0.1, 0.05)}}}
+    out = AD.action_level([sel, fresh], 0.10, c)
+    assert [(p["edit"], p["strength"]) for p in out["passing"]] == [("e", "1.0")]      # 2.0 drifts on selection
+    assert AD.action_level([sel, fresh], 0.15, c)["passing"] == []                     # physically required gain
+    fresh["strength_sweep"]["e"]["1.0"] = r(0.11, -0.01, 0.05)                          # CI must exclude 0 on fresh
+    assert AD.action_level([sel, fresh], 0.10, c)["passing"] == []
+    assert AD.action_level([sel], 0.10, c)["passing"] == []
+
+
+def test_g4_inherits_g31_and_keeps_closed_loop():
+    from wsp import lab as LB
+    g4, g31 = LB.PROTOCOLS["G4"], LB.PROTOCOLS["G3.1"]
+    assert g4["pair_query"] == "onset" and g4["admission"]["editability"] == "action_level"
+    assert g4["closed_loop"] == g31["closed_loop"] and g4["strengthen"] == g31["strengthen"]
+    assert {k: v for k, v in g4["admission"].items() if k in g31["admission"]} == g31["admission"]

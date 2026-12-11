@@ -105,7 +105,7 @@ protocols:
     # receiver lag, action head: 12 -> 0.057, 24 -> 0.054, 36 -> 0.048); admission at 36 must replicate on fresh
     # held-out discovery scenes (admit --heldout-skip 8) before the target is admitted.
     min_target_scenes: 6                                      # scenes contributing target pairs, every split
-    admission:
+    admission: &g3adm
       nominal_success_min: 0.40       # screening seeds 0-49, nominal (unheld) success rate
       coordination_scenes: 30         # discovery seeds probed; scenes = those whose nominal run succeeds
       replicates: {duobench: 3, aloha: 1}
@@ -119,6 +119,25 @@ protocols:
   # are also queried at the first step of every stage (the instant a stage-triggered hold starts). The 1 s grid with
   # its last chunk excluded samples short final stages almost never (carry_pot place_on_stove: 1/8 discovery and
   # 4/18 calibration scenes), so a target there could not reach min_target_scenes. Pairs are cached as *_onset.npz.
-  G3.1:
+  G3.1: &g31
     <<: *g3
     pair_query: onset
+  # G4 (owner approval 2026-12-11, after the G3/G3.1 admission screens, strength sweep, diagnostic closed loop and
+  # left dose-response; no previously rejected edit or target is relabelled). Admission editability is decided at the
+  # ACTION / BEHAVIOUR level instead of by the fixed 5% tensor-leakage rule (tensor leakage, reach and principal
+  # cosines stay reported as diagnostics): some fixed analytical edit (one tensor or a composed multi-layer edit) at one
+  # strength must, on held-out discovery scenes 1-8 (where the edit and strength are chosen) AND unchanged on fresh
+  # scenes 9-16, keep non-target drift <= 0.06 and the protected response ratio in 0.80-1.25 (where defined), and give
+  # a signed waiting gain with 95% CI above 0 and mean >= max(0.10, required_gain). required_gain = the gain the
+  # target physically needs, from its dose-response calibrated against the policy waiting metric (set per target
+  # before use; until then 0.10). Session acceptance (offline screen, closed-loop gain under the perturbation, nominal
+  # preservation, final test, invariance, budgets) is UNCHANGED.
+  G4:
+    <<: *g31
+    admission:
+      <<: *g3adm
+      editability: action_level
+      drift_max: 0.06
+      protected_ratio_range: [0.80, 1.25]
+      wait_gain_min: 0.10
+      required_gain: {}               # task/arm/phase -> physically required waiting gain (dose-response calibration)
