@@ -373,6 +373,43 @@ def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split
             "offline_heldout_discovery": off, "closed_loop": cl}
 
 
+def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening"):
+    """Mechanism diagnostic of a fixed composed edit (no selection): per seed, nominal (sham) and `arm` held
+    `seconds` at the target stage entry (replan executor, matched sham), original vs edited, with each arm's
+    grasp/release event times, stage onsets and the final stage, so the behavioural change can be named."""
+    D, (p, a, b), env, hor = L._plat(task), L._policy(task), L._envr(task), L._horizon(task)
+    _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
+    hold, trig, rows = int(round(float(seconds) * L._hz(task))), f"stage:{min(int(x) for x in phases)}", {}
+    import torch
+
+    def run(name):
+        for s in L._seeds(split, n):
+            nom = D.rollout(p, a, b, task, s, env=env, horizon=hor)
+            t0 = L._t0(nom, trig)
+            r = rows.setdefault(s, {"seed": s, "t0": t0})
+            if t0 is None:
+                continue
+            held, sham = L._held(D, (p, a, b), task, s, (arm, t0, hold), env, hor, nom)
+            ev = lambda x: {"events": {k: v for k, v in L._events(x).items() if k != "stage"},
+                            "stage_onsets": L._events(x)["stage"], "success": bool(x["success"]),
+                            "max_stage": int(x["max_stage"]), "steps": len(x["exec"])}
+            r[name] = {"sham": ev(sham), "held": ev(held)}
+    run("original")
+    prm = dict(p.named_parameters())
+    keep = {k: prm[k].detach().clone() for k in ed}
+    for k, d in ed.items():
+        PO.write_tensor(p, k, d)
+    try:
+        run("edited")
+    finally:
+        with torch.no_grad():
+            for k in ed:
+                prm[k].copy_(keep[k])
+    L.target = None
+    return {"probe": "events", "task": task, "arm": arm, "hold_s": seconds, "edit": meta["composed_from"],
+            "scale": strength, "split": split, "rows": list(rows.values())}
+
+
 def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
     """max g.c s.t. c'Qc <= 1, Q = D'D/(N drift_max^2) + P'P/(tol p0)^2: c* = Q^-1 g / sqrt(g'Q^-1 g)."""
     Q = D.T @ D / len(D) / drift_max ** 2 + P.T @ P / (tol * p0) ** 2
@@ -557,7 +594,8 @@ def verdict(files):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "verdict"])
+    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "events",
+                                       "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
     ap.add_argument("--arm")
@@ -598,6 +636,8 @@ def main():
         elif a.what == "compose":
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
+        elif a.what == "events":
+            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30)
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, (a.tensors or [None])[0], a.strength, a.n or 30, a.cal_scenes,
                           composed=a.composed, hold_s=a.seconds if a.composed else None)
