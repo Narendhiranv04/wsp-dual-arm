@@ -165,3 +165,16 @@ def test_executed_wait():
     assert abs(executed_wait(held, ref, "left", 10, 20)) < 1e-9          # partner unchanged -> no waiting
     held["exec"][10:, 3:6] = held["exec"][10, 3:6]                      # partner frozen from t0 -> full waiting
     assert abs(executed_wait(held, ref, "left", 10, 20) - 1.0) < 1e-9
+
+
+def test_robotwin_hold_layout_and_grasp_trigger():
+    import numpy as np
+    from wsp.robotwin_hold import grasp_step, layout
+    lay = layout(6, 6)
+    assert (lay["left"].start, lay["left"].stop, lay["right"].start, lay["right"].stop) == (0, 7, 7, 14)
+    exe = np.zeros((100, 14))
+    exe[:, 6] = np.r_[np.ones(40), np.linspace(1, 0, 10), np.zeros(50)]       # left closes by step 49
+    exe[:, 13] = np.r_[np.ones(55), np.linspace(1, 0, 10), np.zeros(35)]      # right closes by step 64
+    assert grasp_step(exe, lay) == 63                                         # both within 20% of their minimum
+    exe[:, 13] = 1.0
+    assert grasp_step(exe, lay) is None                                       # a gripper that never closes

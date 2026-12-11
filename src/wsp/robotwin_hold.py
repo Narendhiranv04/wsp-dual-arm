@@ -1,0 +1,140 @@
+"""RoboTwin 2.0 closed-loop coordination probe for a served policy (G4 admission, frozen inference only).
+
+Runs in the RoboTwin client environment from the RoboTwin checkout (cwd) against an XPolicyLab policy server (e.g. the
+pi0.5 aloha_agilex checkpoint, unchanged), reusing the upstream evaluation helpers for observations, actions, expert
+checks and success. Adds the G2.1 hold executor: one arm's executed joint+gripper command is frozen for `hold_steps`
+from a per-seed trigger, then the policy is re-queried and that chunk executes from its first step (replan on
+release); the matched sham is the same seed without the hold but with one extra query at the release step; the
+physical oracle holds both arms. Trigger "grasp": the first step at which both grippers have closed (gripper command
+within 20% of its episode minimum, from the nominal run). Writes one JSON line per competent seed.
+
+    python -m wsp.robotwin_hold --task lift_pot --port 6131 --arm left --seeds 30 --reps 3 --out FILE
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+
+def _upstream(root):
+    sys.path[:0] = [root, os.path.join(root, "scripts")]
+    import eval_policy_xpolicylab as E
+    return E
+
+
+def layout(ld, rd):
+    """Slices of the flat joint action: left joints + gripper, right joints + gripper."""
+    return {"left": slice(0, ld + 1), "right": slice(ld + 1, ld + rd + 2)}
+
+
+def grasp_step(exe, lay, frac=0.2):
+    """First step at which both grippers are within `frac` of their episode-minimum command (closed)."""
+    g = {a: exe[:, s.stop - 1] for a, s in lay.items()}
+    closed = np.all([g[a] <= g[a].min() + frac * (g[a][0] - g[a].min()) for a in g], axis=0)
+    idx = np.flatnonzero(closed)
+    return int(idx[0]) if len(idx) and min(g[a][0] - g[a].min() for a in g) > 1e-3 else None
+
+
+def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint"):
+    """One closed-loop episode. hold = (arms, t0, n). Returns success, executed commands, release step."""
+    env.setup_demo(now_ep_num=0, seed=seed, is_test=True, **args)
+    env.set_instruction(instruction=instruction)
+    E.prepare_policy_case(client, task, seed, instruction, action_type)
+    E.reset_policy(client)
+    xpl = lambda o: E.robotwin_obs_to_xpolicylab(o, instruction=env.get_instruction(), env_idx=0, frequency=30,
+                                                 task_env=env)
+    exe, last, t, succ, released = [], None, 0, False, None
+    while not E.is_episode_end(env):
+        obs = env.get_obs()
+        E.call_policy_update_obs(client, xpl(obs))
+        chunk = E.query_policy_action_chunk(client)
+        for k, a in enumerate(chunk):
+            flat, at = E.convert_policy_action(a, action_type=action_type, current_observation=obs)
+            flat = np.asarray(flat, np.float64).copy()
+            if hold is not None and last is not None and hold[1] <= t < hold[1] + hold[2]:
+                for arm in hold[0]:
+                    flat[lay[arm]] = last[lay[arm]]
+            env.take_action(flat, action_type=at)
+            exe.append(flat)
+            last, t = flat, t + 1
+            if env.eval_success:
+                succ = True
+                break
+            if E.is_episode_end(env):
+                break
+            rel = (hold is not None and t == hold[1] + hold[2]) or (replan_at is not None and t == replan_at)
+            if rel:
+                released = t
+            if rel or k + 1 == len(chunk):
+                break
+            obs = env.get_obs()
+            E.call_policy_update_obs(client, xpl(obs))
+        if succ:
+            break
+    E.notify_trial_end(client, task, seed, succ)
+    E.safe_close_env(env)
+    return {"success": bool(succ), "exec": np.array(exe), "released": released, "steps": t}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--arm", required=True, choices=["left", "right"])
+    ap.add_argument("--hold-steps", type=int, default=60)
+    ap.add_argument("--seeds", type=int, default=30, help="competent seeds to probe")
+    ap.add_argument("--seed-start", type=int, default=200000, help="discovery range (upstream eval uses 100000+)")
+    ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--task-config", default="demo_clean")
+    ap.add_argument("--root", default=os.getcwd())
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    E = _upstream(a.root)
+    usr = {"task_name": a.task, "task_config": a.task_config, "policy_name": "Pi_05", "ckpt_setting": "default",
+           "protocol": "ws", "host": "localhost", "port": a.port, "action_type": "joint", "seed": 0,
+           "evaluation_id": f"wsp-hold-{a.task}-{a.arm}", "trial_id": f"{a.task}-hold", "action_case_id": f"{a.task}-case"}
+    args, _ = E.load_task_args(usr)
+    args["eval_instruction"] = usr["instruction_type"] = E.resolve_eval_instruction(usr, args)
+    args["eval_mode"], args["render_freq"], args["eval_video_log"] = True, 0, False
+    env = E.class_decorator(args["task_name"])
+    ld = len(args["left_embodiment_config"]["arm_joints_name"][0])
+    rd = len(args["right_embodiment_config"]["arm_joints_name"][1])
+    lay, client = layout(ld, rd), E.build_policy_client(usr)
+    n, done, seed = a.hold_steps, 0, a.seed_start
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w") as f:
+        while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
+            s, seed = seed, seed + 1
+            try:                                                   # upstream expert check (seed eligibility)
+                env.setup_demo(now_ep_num=0, seed=s, is_test=True, **args)
+                info = env.play_once()
+                ok = env.plan_success and env.check_success()
+                env.close_env()
+            except Exception:
+                E.safe_close_env(env)
+                continue
+            if not ok:
+                continue
+            instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
+            nom = episode(E, env, args, client, a.task, s, instr, lay)
+            t0 = grasp_step(nom["exec"], lay) if len(nom["exec"]) else None
+            row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"]}
+            if nom["success"] and t0 is not None:
+                reps = []
+                for _ in range(a.reps):
+                    h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n))
+                    m = episode(E, env, args, client, a.task, s, instr, lay, replan_at=h["released"] or t0 + n)
+                    o = episode(E, env, args, client, a.task, s, instr, lay, hold=(("left", "right"), t0, n))
+                    reps.append([m["success"], h["success"], o["success"]])
+                row["replicates"] = reps
+                done += 1
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            print(json.dumps(row), flush=True)
+    E.close_policy_client(client)
+
+
+if __name__ == "__main__":
+    main()
