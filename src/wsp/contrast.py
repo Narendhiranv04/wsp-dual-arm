@@ -30,14 +30,27 @@ def phase_of(gt_sham, t, other):
     return "other"
 
 
+def query_steps(gt_sham, T, horizon, stages=None, onset=False):
+    """Query steps of a successful sham: every `horizon` steps before the last chunk (grid) and, with `onset`
+    (protocol G3.1), the first step at which the stage reaches k for every k >= 1, i.e. the instant a stage-triggered
+    hold starts (the grid misses short final stages). Restricted to `stages` (stage at the query step)."""
+    stage_at = lambda t: gt_sham[min(t, len(gt_sham) - 1)]["stage"]
+    qs = set(range(horizon, T - horizon, horizon))
+    if onset:
+        top = max(g["stage"] for g in gt_sham)
+        qs |= {t for t in (next(i for i, g in enumerate(gt_sham) if g["stage"] >= k) for k in range(1, top + 1))
+               if 1 <= t < T}
+    return sorted(t for t in qs if stages is None or stage_at(t) in stages)
+
+
 def build(pol, pre, post, env, task, seed, exec_cmds, gt_sham, lags=(30, 60), horizon=30,
-          capture=("model.action_head",), attribution=True, stages=None, arms=None, D=D):
+          capture=("model.action_head",), attribution=True, stages=None, arms=None, D=D, onset=False):
     """Returns a list of pair records with activations (tokens 0..horizon-1) and responses. Each record carries the
     simulator stage at the query step; `stages` / `arms` restrict the query steps / intervened arms.
     D: platform module (duobench default; aloha) providing states_along / counterfactual_obs / to_batch."""
     T = len(exec_cmds)
     stage_at = lambda t: gt_sham[min(t, len(gt_sham) - 1)]["stage"]
-    qs = [t for t in range(horizon, T - horizon, horizon) if stages is None or stage_at(t) in stages]
+    qs = query_steps(gt_sham, T, horizon, stages, onset)
     need = sorted(set(qs) | {t - l for t in qs for l in lags if t - l >= 0})
     states, lay, instr = D.states_along(env, seed, exec_cmds, need)
     shapes = D.image_shapes(pol)

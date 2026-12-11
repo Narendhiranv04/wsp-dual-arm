@@ -27,6 +27,7 @@ import numpy as np
 
 from . import allocate as AL, lab as LB, operators as O
 
+PROTO = "G3"           # admission protocol (configs/acceptance.yml); G3.1 adds stage-onset pairs
 STRENGTH = 0.25        # desired target change at a tensor's output for the analytical probe (+25%)
 
 
@@ -50,7 +51,7 @@ def competence(L, task, n=50):
 def coordination(L, task, arm, trigger, seconds, n=30, reps=None):
     D, hz, (p, a, b), env = L._plat(task), L._hz(task), L._policy(task), L._envr(task)
     hor, hold = L._horizon(task), int(float(seconds) * hz)
-    reps = reps or LB.PROTOCOLS["G3"]["admission"]["replicates"][LB.TASKS[task]["platform"]]
+    reps = reps or LB.PROTOCOLS[PROTO]["admission"]["replicates"][LB.TASKS[task]["platform"]]
     rows = []
     for s in L._seeds("discovery", n):
         nom = L._sham_run(task, s)
@@ -88,7 +89,7 @@ def coordination(L, task, arm, trigger, seconds, n=30, reps=None):
 def _pairs(L, task, split):
     if (task, split) not in L.pairs:
         L.pairs[(task, split)] = L._build(task, split, {"discovery": 8, "calibration": 12, "validation": 12,
-                                                         **LB.PROTOCOLS["G3"].get("scenes", {})}[split])
+                                                         **LB.PROTOCOLS[PROTO].get("scenes", {})}[split])
     return L.pairs[(task, split)]
 
 
@@ -241,7 +242,7 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
 
 def verdict(files):
     """Apply the fixed G3 admission criteria to the probe outputs of one (task, policy, arm, phases) target."""
-    c, P = LB.PROTOCOLS["G3"]["admission"], {}
+    c, P = LB.PROTOCOLS[PROTO]["admission"], {}
     for f in files:
         d = json.load(open(f))
         P[d["probe"]] = d
@@ -277,19 +278,23 @@ def main():
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--protocol", default="G3", choices=[k for k in LB.PROTOCOLS if k.startswith("G3")])
     a = ap.parse_args()
+    global PROTO
+    PROTO = a.protocol
     if a.what == "verdict":
         res = verdict(a.files)
     else:
-        L = LB.Lab(a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol="G3")
+        L = LB.Lab(a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol=PROTO)
         if a.what == "competence":
             res = competence(L, a.task, a.n or 50)
         elif a.what == "coordination":
-            res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS["G3"]["admission"]["coordination_scenes"])
+            res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         else:
             res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip)
+    res["protocol"] = PROTO
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in res.items() if k not in ("per_scene", "tensors")}, default=str)[:3000])

@@ -336,28 +336,30 @@ class Lab:
         D, hz = self._plat(task), self._hz(task)
         pol, pre, post = self._policy(task)
         files, a, b = [], *SPLITS[split]
+        onset = PROTOCOLS[self.protocol].get("pair_query") == "onset"     # G3.1: + stage-onset query steps
         for s in range(a, b):
             if len(files) >= n:
                 break
-            f = os.path.join(self.log_dir, "pairs", f"{task}_{'' if self.kind == 'act' else self.kind + '_'}{split}_s{s}.npz")
-            if os.path.exists(f[:-4] + ".nosuccess"):        # recorded unsuccessful sham: never re-rolled (fixed set)
+            g = os.path.join(self.log_dir, "pairs", f"{task}_{'' if self.kind == 'act' else self.kind + '_'}{split}_s{s}")
+            f = g + ("_onset" if onset else "") + ".npz"
+            if os.path.exists(g + ".nosuccess"):             # recorded unsuccessful sham: never re-rolled (fixed set)
                 continue
             if not os.path.exists(f):
                 sham = D.rollout(pol, pre, post, task, s, env=self._envr(task), horizon=self._horizon(task))
                 if not sham["success"]:
-                    open(f[:-4] + ".nosuccess", "w").close()
+                    open(g + ".nosuccess", "w").close()
                     continue
                 if self.kind == "pi05":                 # stored exact inputs + sample ids (fixed-noise replay)
                     meta, smp = PI.build_pairs(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"], D,
                                                lags=(hz, 2 * hz), horizon=self._horizon(task), attribution=attribution,
-                                               stages=stages)
+                                               stages=stages, onset=onset)
                     if meta:
                         PI.save_pairs(f, meta, smp, ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows")
                                       + tuple(k for k in meta[0] if k.startswith("attr_")))
                         files.append(f)
                     continue
                 pairs = C.build(pol, pre, post, self._envr(task), task, s, sham["exec"], sham["gt"],
-                                attribution=attribution, stages=stages, D=D, lags=(hz, 2 * hz))
+                                attribution=attribution, stages=stages, D=D, lags=(hz, 2 * hz), onset=onset)
                 if not pairs:
                     continue
                 keep = ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows") + tuple(

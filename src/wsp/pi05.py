@@ -183,11 +183,11 @@ def site_columns(keep, n_steps):
 
 
 def build_pairs(pol, pre, post, env, task, seed, exec_cmds, gt_sham, D, lags=(30, 60), horizon=50,
-                attribution=False, stages=None, arms=None):
+                attribution=False, stages=None, arms=None, onset=False):
     """Rendered counterfactual pairs (as contrast.build) for pi0.5: (pair meta list, unique sample records)."""
     T = len(exec_cmds)
     stage_at = lambda t: gt_sham[min(t, len(gt_sham) - 1)]["stage"]
-    qs = [t for t in range(horizon, T - horizon, horizon) if stages is None or stage_at(t) in stages]
+    qs = C.query_steps(gt_sham, T, horizon, stages, onset)
     if not qs:
         return [], []
     states, lay, instr = D.states_along(env, seed, exec_cmds, sorted(set(qs) | {t - l for t in qs for l in lags if t - l >= 0}))

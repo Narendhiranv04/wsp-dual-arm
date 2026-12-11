@@ -83,3 +83,21 @@ def test_drop_scenes_keeps_only_later_scenes():
     A = {"base_tok": np.arange(6), "pos": np.zeros(3)}
     m, a = AD._drop_scenes(meta, A, 2)
     assert [x["seed"] for x in m] == [9, 9, 11] and list(a["base_tok"]) == [3, 4, 5] and a["pos"].shape == (3,)
+
+
+def test_query_steps_onset_adds_stage_starts():
+    from wsp.contrast import query_steps
+    gt = [{"stage": 0}] * 40 + [{"stage": 1}] * 100 + [{"stage": 3}] * 15     # stage 2 skipped, short final stage
+    T = len(gt)
+    assert query_steps(gt, T, 30) == [30, 60, 90, 120]                          # grid stops before the last chunk
+    on = query_steps(gt, T, 30, onset=True)
+    assert on == [30, 40, 60, 90, 120, 140]                                     # + stage 1 at 40, stage >= 2 / 3 at 140
+    assert query_steps(gt, T, 30, stages=[3], onset=True) == [140]
+    assert query_steps(gt, T, 30, stages=[3]) == []
+
+
+def test_g31_protocol_inherits_g3():
+    from wsp import lab as LB
+    g3, g31 = LB.PROTOCOLS["G3"], LB.PROTOCOLS["G3.1"]
+    assert g31["pair_query"] == "onset" and "pair_query" not in g3
+    assert {k: v for k, v in g31.items() if k != "pair_query"} == g3
