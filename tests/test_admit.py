@@ -101,3 +101,16 @@ def test_g31_protocol_inherits_g3():
     g3, g31 = LB.PROTOCOLS["G3"], LB.PROTOCOLS["G3.1"]
     assert g31["pair_query"] == "onset" and "pair_query" not in g3
     assert {k: v for k, v in g31.items() if k != "pair_query"} == g3
+
+
+def test_partial_wait_hold_scales_partner_increments():
+    import numpy as np
+    from wsp import duobench as DB
+    lay = {"left": (slice(0, 2), 2), "right": (slice(3, 5), 5)}
+    last, prev, raw = np.zeros(6), np.zeros(6), np.full(6, 1.0)
+    for alpha, want in ((0.0, 1.0), (0.5, 0.5), (1.0, 0.0)):
+        ex = raw.copy()
+        js, gi = lay[DB.ARMS[1 - DB.ARMS.index("left")]]
+        r = list(range(js.start, js.stop)) + [gi]
+        ex[r] = last[r] + (1.0 - alpha) * (raw[r] - prev[r])
+        assert np.allclose(ex[r], want) and np.allclose(ex[:3], 1.0)

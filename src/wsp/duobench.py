@@ -70,7 +70,7 @@ def ground_truth(obs, info):
 
 def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, video=None, capture=None,
             replay=None, env=None, replan_on_release=False, replan_at=None):
-    """One episode. hold=(arm, t0, n_steps); t0 is a step or "stage:k" (first step at which stage >= k). replay=recorded executed actions [T, A] (no policy queries).
+    """One episode. hold=(arm, t0, n_steps[, alpha]); alpha: partner's partial waiting during the hold; t0 is a step or "stage:k" (first step at which stage >= k). replay=recorded executed actions [T, A] (no policy queries).
     replan_on_release: query afresh when a hold ends and execute that chunk from its first step (default False = fixed
     clock: the chunk index keeps running during the hold). replan_at: one extra query at that step (matched sham).
 
@@ -119,6 +119,11 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
             for a in (ARMS if hold[0] == "both" else (hold[0],)):   # "both": physical oracle (partner waits exactly)
                 js, gi = lay[a]
                 ex[js], ex[gi] = last[js], last[gi]
+            if len(hold) > 3 and hold[0] in ARMS:   # partial waiting (dose-response): the partner executes (1 - alpha)
+                js, gi = lay[ARMS[1 - ARMS.index(hold[0])]]   # of each planned increment; 1 = oracle, 0 = plain hold
+                r = list(range(js.start, js.stop)) + [gi]
+                ex[r] = last[r] + (1.0 - float(hold[3])) * (raw[r] - prev[r])
+        prev = raw
         rec["raw"].append(raw)
         rec["exec"].append(ex)
         rec["state"].append(flat_state(obs))

@@ -86,6 +86,31 @@ def coordination(L, task, arm, trigger, seconds, n=30, reps=None):
                                     "both_delayed_success": sum(r["necessity"]["both"] for r in ok)}, "per_scene": rows}
 
 
+def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=30, reps=None):
+    """Physical dose-response (owner item 8: directly specified intervention): `arm` held as in `coordination`
+    while the partner executes only (1 - alpha) of each planned command increment (alpha = waiting in the sense of
+    `scene_wait`: 0 = plain hold, 1 = physical oracle). Success per alpha over the competent discovery scenes gives
+    the waiting a weight edit would have to produce."""
+    D, hz, (p, a, b), env = L._plat(task), L._hz(task), L._policy(task), L._envr(task)
+    hor, hold = L._horizon(task), int(float(seconds) * hz)
+    reps = reps or LB.PROTOCOLS[PROTO]["admission"]["replicates"][LB.TASKS[task]["platform"]]
+    rows = []
+    for s in L._seeds("discovery", n):
+        nom = L._sham_run(task, s)
+        t0 = L._t0(nom, trigger)
+        if not nom["success"] or t0 is None:
+            continue
+        row = {"seed": s, "t0": t0}
+        for al in alphas:
+            row[str(al)] = float(np.mean([D.rollout(p, a, b, task, s, hold=(arm, t0, hold, float(al)), env=env,
+                                                    horizon=hor, replan_on_release=True)["success"] for _ in range(reps)]))
+        rows.append(row)
+        print(json.dumps(row), flush=True)
+    return {"probe": "dose", "task": task, "policy": L.kind, "held_arm": arm, "trigger": trigger, "hold_s": seconds,
+            "replicates": reps, "scenes": len(rows), "alphas": list(alphas),
+            "success_by_alpha": {str(al): LB.boot([r[str(al)] for r in rows]) for al in alphas}, "per_scene": rows}
+
+
 def _pairs(L, task, split):
     if (task, split) not in L.pairs:
         L.pairs[(task, split)] = L._build(task, split, {"discovery": 8, "calibration": 12, "validation": 12,
@@ -312,7 +337,7 @@ def verdict(files):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "response", "feasibility", "control", "verdict"])
+    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
     ap.add_argument("--arm")
@@ -342,6 +367,8 @@ def main():
             res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
+        elif a.what == "dose":
+            res = dose(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, a.tensors[0], a.strength, a.n or 30, a.cal_scenes)
         else:
