@@ -24,16 +24,6 @@ def _upstream(root):
     return E
 
 
-def fresh_client(E, client, usr):
-    """Close and reopen the policy-server websocket. During a run of expert checks (no policy traffic) the server
-    drops the idle connection and the next request then blocks forever (observed: client socket in CLOSE-WAIT)."""
-    try:
-        E.close_policy_client(client)
-    except Exception:
-        pass
-    return E.build_policy_client(usr)
-
-
 def layout(ld, rd):
     """Slices of the flat joint action: left joints + gripper, right joints + gripper."""
     return {"left": slice(0, ld + 1), "right": slice(ld + 1, ld + rd + 2)}
@@ -145,7 +135,6 @@ def main(argv=None):
                 put({"seed": s, "eligible": False})
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
-            client = fresh_client(E, client, usr)    # the server drops idle websockets during long expert checks
             nom = episode(E, env, args, client, a.task, s, instr, lay)
             t0 = grasp_step(nom["exec"], lay) if len(nom["exec"]) else None
             row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"]}

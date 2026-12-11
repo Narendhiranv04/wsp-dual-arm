@@ -21,7 +21,7 @@ import pickle
 
 import numpy as np
 
-from .robotwin_hold import _upstream, fresh_client, layout
+from .robotwin_hold import _upstream, layout
 
 SEED_OFFSET = 199900
 ARMS = ("left", "right")
@@ -173,7 +173,6 @@ def main(argv=None):
         rec = None
         if ok:
             instr = E.build_instruction(args, info, usr["instruction_type"], a.n, rs)
-            client = fresh_client(E, client, usr)    # the server drops idle websockets during long expert checks
             rec = record(E, env, args, client, a.task, rs, instr, tuple(a.lags), a.every)
         os.remove(g + ".attempt")
         if rec is None or not rec["success"] or not rec["captures"]:
