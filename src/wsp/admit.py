@@ -251,6 +251,43 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
             **({"strength_sweep": sweep} if strengths else {})}
 
 
+def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split="screening"):
+    """Diagnostic closed loop of ONE fixed analytical edit (owner item 8: is the target achievable?): the minimal-norm
+    protected-null edit of `tensor` for a relative target change `strength` toward waiting, fitted on calibration
+    scenes, saved as an edited checkpoint, reloaded independently (invariance: only that tensor differs) and run
+    closed loop (nominal + each arm held at the target stage entry, matched shams) against the unedited policy on
+    `split` seeds (default screening, so validation and final-test seeds stay untouched). Admits nothing."""
+    from . import closedloop as CL
+    if cal_scenes:
+        L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
+    for sp in ("discovery", "calibration"):
+        _pairs(L, task, sp)
+    _lock(L, task, arm, phases)
+    pol = L._policy(task)[0]
+    (mc, Ac), (md, Ad) = L._split("calibration"), L._split("discovery")
+    w0 = L._offline({}, "discovery")["scene_wait_original"]["mean"]
+    s = abs(strength) if w0 is None or w0 >= 0 else -abs(strength)
+    Ktc, Kpc, Kbc, orow = _keys(L, pol, mc, Ac, arm, tensor)
+    Ktd, Kpd, Kbd, _ = _keys(L, pol, md, Ad, arm, tensor)
+    pname, Wf, rs = AL.weight_of(pol, tensor)
+    W = Wf[rs]
+    rows = np.array(orow) if tensor in ("model.action_head", LB.PI.HEAD) else np.arange(W.shape[0])
+    dW, info = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd), s=s)
+    full, sub = np.zeros_like(Wf), np.zeros_like(W)
+    sub[rows] = dW
+    full[rs] = sub
+    off = {k: v for k, v in L._offline({pname: full}, "discovery").items() if k != "scene_wait_original"}
+    L.target = {"task": task, "phases": [int(p) for p in phases], "objective": "strengthen", "arm": arm,
+                "category": "diagnostic_control", "criteria": LB.criteria(PROTO, "strengthen")}
+    L.edits["control"] = {"tensors": {pname: full}, "operator": "analytic_protected_null_control", "where": tensor,
+                          "params": {"strength": s, "calibration_scenes": len({m["seed"] for m in mc})}}
+    cl = CL.closed_loop(L, "control", n=n, split=split)
+    L.target = None
+    return {"probe": "control", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "tensor": tensor,
+            "strength": s, "baseline_scene_wait": w0, "tensor_probe": info, "offline_heldout_discovery": off,
+            "closed_loop": cl}
+
+
 def verdict(files):
     """Apply the fixed G3 admission criteria to the probe outputs of one (task, policy, arm, phases) target."""
     c, P = LB.PROTOCOLS[PROTO]["admission"], {}
@@ -275,7 +312,7 @@ def verdict(files):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "response", "feasibility", "verdict"])
+    ap.add_argument("what", choices=["competence", "coordination", "response", "feasibility", "control", "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
     ap.add_argument("--arm")
@@ -288,6 +325,7 @@ def main():
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
+    ap.add_argument("--strength", type=float, help="control: relative target change of the fixed edit")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
     ap.add_argument("--protocol", default="G3", choices=[k for k in LB.PROTOCOLS if k.startswith("G3")])
@@ -304,6 +342,8 @@ def main():
             res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
+        elif a.what == "control":
+            res = control(L, a.task, a.arm, a.phases, a.tensors[0], a.strength, a.n or 30, a.cal_scenes)
         else:
             res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip, a.strengths)
     res["protocol"] = PROTO
