@@ -428,10 +428,13 @@ def _checkpoint_edit(L, task, path):
 
 def ablate(ed, mode, seed=0):
     """Ablation controls of a fixed edit (diagnostic): 'negate' flips its sign; 'random' keeps each tensor's singular
-    values (so rank and Frobenius norm) but replaces its input and output singular vectors with random orthonormal ones."""
+    values (so rank and Frobenius norm) but replaces its input and output singular vectors with random orthonormal ones;
+    'scale' multiplies it by `seed` (graded dose)."""
     if mode == "negate":
         return {k: -d for k, d in ed.items()}
-    rng, out = np.random.default_rng(seed), {}
+    if mode == "scale":
+        return {k: float(seed) * d for k, d in ed.items()}
+    rng, out = np.random.default_rng(int(seed)), {}
     for k, d in ed.items():
         M = d.reshape(d.shape[0], -1)
         U, S, Vt = np.linalg.svd(M, full_matrices=False)
@@ -684,8 +687,8 @@ def main():
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
     ap.add_argument("--edited", help="events: a saved edited checkpoint dir (edit = its parameter differences)")
-    ap.add_argument("--ablate", choices=["negate", "random"], help="events: ablation control of the edit")
-    ap.add_argument("--ablate-seed", type=int, default=0)
+    ap.add_argument("--ablate", choices=["negate", "random", "scale"], help="events: ablation control of the edit")
+    ap.add_argument("--ablate-seed", type=float, default=0, help="random: rng seed; scale: the factor")
     ap.add_argument("--split", default="screening", help="control/events: seed split (validation = confirmation)")
     ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
     ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")

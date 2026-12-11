@@ -250,3 +250,4 @@ def test_ablate_random_keeps_spectrum_and_negate():
     s0, s1 = np.linalg.svd(d, compute_uv=False), np.linalg.svd(r, compute_uv=False)
     assert np.allclose(s0, s1) and abs(np.sum(r * d)) < 0.5 * np.linalg.norm(d) ** 2
     assert np.allclose(ablate({"w": d}, "negate")["w"], -d)
+    assert np.allclose(ablate({"w": d}, "scale", 1.5)["w"], 1.5 * d)
