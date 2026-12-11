@@ -183,9 +183,11 @@ def _drop_scenes(meta, A, k):
                                     for n, v in A.items()}
 
 
-def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, heldout_skip=0):
+def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, heldout_skip=0, strengths=None):
     """cal_scenes: number of calibration scenes (default: G3). heldout_skip: replicate on held-out discovery scenes
-    9.. 8+skip instead of the first 8 (fresh scenes, so a re-run is not a re-read of the same data)."""
+    9.. 8+skip instead of the first 8 (fresh scenes, so a re-run is not a re-read of the same data). strengths:
+    diagnostic sweep of the same minimal-norm edits (linear in the requested change) scaled to these relative target
+    changes, scored in action space on the held-out scenes (no refit, no selection on the swept scenes)."""
     if cal_scenes:
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
     if heldout_skip:
@@ -230,6 +232,14 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
         if name in deltas:
             b1, c1 = AL.outputs(pol, A, idx, "base", ed), AL.outputs(pol, A, idx, "cf", ed)
             vec[name] = np.concatenate([((c1[i] - b1[i]) - (c0[i] - b0[i]))[:, meta[i]["other_rows"]].ravel() for i in it])
+    sweep = {}
+    for name, ed in ([(t, deltas[t]) for t in rank] + ([("+".join(rank[:2]), {**deltas[rank[0]], **deltas[rank[1]]})]
+                                                       if len(rank) > 1 else [])) if strengths else []:
+        sweep[name] = {}
+        for st in strengths:
+            r = L._offline({p: v * (float(st) / abs(s)) for p, v in ed.items()}, "discovery")
+            sweep[name][str(st)] = {k: r.get(k) for k in ("scene_wait_gain", "normal_drift_rms", "protected_ratio",
+                                                          "target_ratio", "target_wait_edited")}
     cosines = {f"{x}|{y}": round(float(vec[x] @ vec[y] / max(np.linalg.norm(vec[x]) * np.linalg.norm(vec[y]), 1e-300)), 4)
                for i, x in enumerate(vec) for y in list(vec)[i + 1:]}
     L.target = None
@@ -237,7 +247,8 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
             "baseline_scene_wait": w0, "calibration_scenes": len({m["seed"] for m in mc}),
             "heldout_scenes": sorted({int(m["seed"]) for m in md}),
             "fit": "calibration scenes", "heldout": "discovery scenes", "tensors": out,
-            "action_space_heldout_discovery": act, "target_response_change_cosines": cosines}
+            "action_space_heldout_discovery": act, "target_response_change_cosines": cosines,
+            **({"strength_sweep": sweep} if strengths else {})}
 
 
 def verdict(files):
@@ -276,6 +287,7 @@ def main():
     ap.add_argument("--act", type=int, default=3)
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
+    ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
     ap.add_argument("--protocol", default="G3", choices=[k for k in LB.PROTOCOLS if k.startswith("G3")])
@@ -293,7 +305,7 @@ def main():
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         else:
-            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip)
+            res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip, a.strengths)
     res["protocol"] = PROTO
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1, default=str)
