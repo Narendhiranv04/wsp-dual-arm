@@ -92,6 +92,8 @@ def executed_wait(held, ref, arm, t0, n):
     lay = held["layout"]["right" if arm == "left" else "left"]
     r = list(range(lay[0], lay[1])) + [lay[2]]
     disp = lambda x: float(np.linalg.norm(x[min(t0 + n, len(x) - 1), r] - x[t0, r]))
+    if len(held["exec"]) <= t0 or len(ref["exec"]) <= t0:     # the run ended before the hold onset (no window)
+        return float("nan")
     d0 = disp(ref["exec"])
     return 1.0 - disp(held["exec"]) / d0 if d0 > 1e-9 else float("nan")
 

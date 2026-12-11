@@ -227,3 +227,15 @@ def test_drop_release_ignores_chatter_and_post_contact_release():
     assert AD.drop_release(ev, 100, "right", "left") is None                   # released after the receiver grasped
     ev = {"right": [(90, "release"), (95, "grasp")], "left": []}
     assert AD.drop_release(ev, 100, "right", "left") is None                   # before the hold onset
+
+
+def test_executed_wait_is_nan_when_the_run_ends_before_the_hold():
+    import numpy as np
+    from wsp import admit as AD
+    lay = {"left": [0, 2, 2], "right": [3, 5, 5]}
+    ref = {"exec": np.cumsum(np.ones((50, 6)), 0), "layout": lay}
+    short = {"exec": np.ones((10, 6)), "layout": lay}
+    assert np.isnan(AD.executed_wait(short, ref, "left", 20, 10))
+    held = {"exec": ref["exec"].copy(), "layout": lay}
+    held["exec"][20:31, 3:6] = held["exec"][20, 3:6]                   # partner frozen over the window
+    assert abs(AD.executed_wait(held, ref, "left", 20, 10) - 1.0) < 1e-9
