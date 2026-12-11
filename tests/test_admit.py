@@ -137,3 +137,31 @@ def test_g4_inherits_g31_and_keeps_closed_loop():
     assert g4["pair_query"] == "onset" and g4["admission"]["editability"] == "action_level"
     assert g4["closed_loop"] == g31["closed_loop"] and g4["strengthen"] == g31["strengthen"]
     assert {k: v for k, v in g4["admission"].items() if k in g31["admission"]} == g31["admission"]
+
+
+def test_allocate_meets_drift_bound_and_prefers_complementary_tensor():
+    import numpy as np
+    from wsp.admit import _allocate
+    rng = np.random.default_rng(0)
+    N = 400
+    d1 = rng.normal(size=N)
+    D = np.stack([d1, d1 + 0.1 * rng.normal(size=N), rng.normal(size=N)], 1)   # tensors 0/1 share drift; 2 is independent
+    P = np.zeros((10, 3))
+    g = np.array([1.0, 1.0, 1.0])
+    c, pred, _ = _allocate(g, D, P, 1.0, drift_max=0.06)
+    drift = np.sqrt(np.mean((D @ c) ** 2))
+    assert abs(drift - 0.06) < 1e-3 and abs(g @ c - pred) < 1e-6
+    single = max(g[i] * 0.06 / np.sqrt(np.mean(D[:, i] ** 2)) for i in range(3))
+    assert pred > single                                                          # composition beats any single tensor
+    assert c[2] > 0                                                               # the complementary tensor is used
+
+
+def test_executed_wait():
+    import numpy as np
+    from wsp.admit import executed_wait
+    ref = {"exec": np.zeros((50, 6))}
+    ref["exec"][:, 3:6] = np.linspace(0, 1, 50)[:, None]               # right arm moves steadily in the nominal run
+    held = {"layout": {"left": [0, 2, 2], "right": [3, 5, 5]}, "exec": ref["exec"].copy()}
+    assert abs(executed_wait(held, ref, "left", 10, 20)) < 1e-9          # partner unchanged -> no waiting
+    held["exec"][10:, 3:6] = held["exec"][10, 3:6]                      # partner frozen from t0 -> full waiting
+    assert abs(executed_wait(held, ref, "left", 10, 20) - 1.0) < 1e-9

@@ -25,7 +25,7 @@ import os
 
 import numpy as np
 
-from . import allocate as AL, lab as LB, operators as O
+from . import allocate as AL, lab as LB, operators as O, policy as PO
 
 PROTO = "G3"           # admission protocol (configs/acceptance.yml); G3.1 adds stage-onset pairs
 STRENGTH = 0.25        # desired target change at a tensor's output for the analytical probe (+25%)
@@ -86,7 +86,18 @@ def coordination(L, task, arm, trigger, seconds, n=30, reps=None):
                                     "both_delayed_success": sum(r["necessity"]["both"] for r in ok)}, "per_scene": rows}
 
 
-def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=30, reps=None):
+def executed_wait(held, ref, arm, t0, n):
+    """Executed waiting of the partner of `arm` over the hold window: 1 - its executed command displacement in the held
+    run / the same in the reference (nominal) run over the same steps (joints and gripper; 1 = did not move)."""
+    lay = held["layout"]["right" if arm == "left" else "left"]
+    r = list(range(lay[0], lay[1])) + [lay[2]]
+    disp = lambda x: float(np.linalg.norm(x[min(t0 + n, len(x) - 1), r] - x[t0, r]))
+    d0 = disp(ref["exec"])
+    return 1.0 - disp(held["exec"]) / d0 if d0 > 1e-9 else float("nan")
+
+
+def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=30, reps=None, phases=None,
+         tensor=None, strengths=None):
     """Physical dose-response (owner item 8: directly specified intervention): `arm` held as in `coordination`
     while the partner executes only (1 - alpha) of each planned command increment (alpha = waiting in the sense of
     `scene_wait`: 0 = plain hold, 1 = physical oracle). Success per alpha over the competent discovery scenes gives
@@ -94,21 +105,47 @@ def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=3
     D, hz, (p, a, b), env = L._plat(task), L._hz(task), L._policy(task), L._envr(task)
     hor, hold = L._horizon(task), int(float(seconds) * hz)
     reps = reps or LB.PROTOCOLS[PROTO]["admission"]["replicates"][LB.TASKS[task]["platform"]]
-    rows = []
+    import torch
+    scenes = []
     for s in L._seeds("discovery", n):
         nom = L._sham_run(task, s)
         t0 = L._t0(nom, trigger)
-        if not nom["success"] or t0 is None:
-            continue
-        row = {"seed": s, "t0": t0}
-        for al in alphas:
-            row[str(al)] = float(np.mean([D.rollout(p, a, b, task, s, hold=(arm, t0, hold, float(al)), env=env,
-                                                    horizon=hor, replan_on_release=True)["success"] for _ in range(reps)]))
-        rows.append(row)
-        print(json.dumps(row), flush=True)
-    return {"probe": "dose", "task": task, "policy": L.kind, "held_arm": arm, "trigger": trigger, "hold_s": seconds,
-            "replicates": reps, "scenes": len(rows), "alphas": list(alphas),
-            "success_by_alpha": {str(al): LB.boot([r[str(al)] for r in rows]) for al in alphas}, "per_scene": rows}
+        if nom["success"] and t0 is not None:
+            scenes.append((s, t0, nom))
+
+    def run(key, al, rows):
+        for s, t0, nom in scenes:
+            out = [D.rollout(p, a, b, task, s, hold=(arm, t0, hold, float(al)), env=env, horizon=hor,
+                             replan_on_release=True) for _ in range(reps)]
+            rows.setdefault(s, {"seed": s, "t0": t0})[key] = {
+                "success": float(np.mean([o["success"] for o in out])),
+                "executed_wait": float(np.mean([executed_wait(o, nom, arm, t0, hold) for o in out]))}
+            print(key, json.dumps(rows[s][key]), flush=True)
+    summ = lambda rows, key: {m: LB.boot([r[key][m] for r in rows.values() if key in r])
+                              for m in ("success", "executed_wait")}
+    rows = {}
+    for al in alphas:
+        run(str(al), al, rows)
+    res = {"probe": "dose", "task": task, "policy": L.kind, "held_arm": arm, "trigger": trigger, "hold_s": seconds,
+           "replicates": reps, "scenes": len(scenes), "alphas": list(alphas),
+           "by_alpha": {str(al): summ(rows, str(al)) for al in alphas}, "per_scene": list(rows.values())}
+    if tensor and strengths:                 # edited policies (alpha = 0): offline gain vs executed waiting vs success
+        res["edited"] = {}
+        for st in strengths:
+            pname, full, sgn, w0, _, off = _fit(L, task, arm, phases, tensor, st)
+            prm = dict(p.named_parameters())[pname]
+            keep = prm.detach().clone()
+            PO.write_tensor(p, pname, full)
+            try:
+                er = {}
+                run(f"edit{st}", 0.0, er)
+            finally:
+                with torch.no_grad():
+                    prm.copy_(keep)
+            L.target = None
+            res["edited"][str(st)] = {"tensor": tensor, "strength": sgn, "offline_heldout_discovery": off,
+                                      **summ(er, f"edit{st}")}
+    return res
 
 
 def _pairs(L, task, split):
@@ -276,15 +313,9 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
             **({"strength_sweep": sweep} if strengths else {})}
 
 
-def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split="screening"):
-    """Diagnostic closed loop of ONE fixed analytical edit (owner item 8: is the target achievable?): the minimal-norm
-    protected-null edit of `tensor` for a relative target change `strength` toward waiting, fitted on calibration
-    scenes, saved as an edited checkpoint, reloaded independently (invariance: only that tensor differs) and run
-    closed loop (nominal + each arm held at the target stage entry, matched shams) against the unedited policy on
-    `split` seeds (default screening, so validation and final-test seeds stay untouched). Admits nothing."""
-    from . import closedloop as CL
-    if cal_scenes:
-        L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
+def _fit(L, task, arm, phases, tensor, strength):
+    """Minimal-norm protected-null edit of `tensor` for relative target change `strength` toward waiting (fitted on
+    calibration scenes) and its offline action-space scores on held-out discovery scenes; leaves the target locked."""
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
@@ -302,6 +333,20 @@ def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split
     sub[rows] = dW
     full[rs] = sub
     off = {k: v for k, v in L._offline({pname: full}, "discovery").items() if k != "scene_wait_original"}
+    return pname, full, s, w0, info, off
+
+
+def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split="screening"):
+    """Diagnostic closed loop of ONE fixed analytical edit (owner item 8: is the target achievable?): the minimal-norm
+    protected-null edit of `tensor` for a relative target change `strength` toward waiting, fitted on calibration
+    scenes, saved as an edited checkpoint, reloaded independently (invariance: only that tensor differs) and run
+    closed loop (nominal + each arm held at the target stage entry, matched shams) against the unedited policy on
+    `split` seeds (default screening, so validation and final-test seeds stay untouched). Admits nothing."""
+    from . import closedloop as CL
+    if cal_scenes:
+        L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
+    pname, full, s, w0, info, off = _fit(L, task, arm, phases, tensor, strength)
+    (mc, Ac) = L._split("calibration")
     L.target = {"task": task, "phases": [int(p) for p in phases], "objective": "strengthen", "arm": arm,
                 "category": "diagnostic_control", "criteria": LB.criteria(PROTO, "strengthen")}
     L.edits["control"] = {"tensors": {pname: full}, "operator": "analytic_protected_null_control", "where": tensor,
@@ -311,6 +356,106 @@ def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split
     return {"probe": "control", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "tensor": tensor,
             "strength": s, "baseline_scene_wait": w0, "tensor_probe": info, "offline_heldout_discovery": off,
             "closed_loop": cl}
+
+
+def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
+    """max g.c s.t. c'Qc <= 1, Q = D'D/(N drift_max^2) + P'P/(tol p0)^2: c* = Q^-1 g / sqrt(g'Q^-1 g)."""
+    Q = D.T @ D / len(D) / drift_max ** 2 + P.T @ P / (tol * p0) ** 2
+    Q = Q + 1e-9 * np.trace(Q) * np.eye(len(g))
+    Qi_g = np.linalg.solve(Q, g)
+    pred = float(np.sqrt(max(g @ Qi_g, 0.0)))
+    return Qi_g / max(pred, 1e-12), pred, Q
+
+
+def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0, scales=(0.5, 0.75, 1.0, 1.25, 1.5),
+            eps=0.1, drift_max=0.06, protected_tol=0.2):
+    """Response-based multi-layer allocation and composition (G4; forward passes and closed-form solves only).
+    1. Per tensor, the minimal-norm protected-null edit for a 100% requested target change toward waiting (unit edit).
+    2. Its linear action-space response on CALIBRATION scenes by central differences: per-scene waiting gain g_t,
+       normal-output drift column D_t and protected-contrast column P_t (and target-contrast column, for
+       complementarity).
+    3. Coefficients c maximising g.c subject to c'(D'D/N/drift_max^2 + P'P/(tol*|P0|)^2)c <= 1 (closed form; the sum
+       bounds drift and protected change jointly): c* = Q^-1 g / sqrt(g'Q^-1 g), predicted gain sqrt(g'Q^-1 g).
+    4. The ACTUAL nonlinear response of the composed edit at `scales` x c*, scored on held-out discovery scenes
+       (strength_sweep, usable by the G4 verdict with a second run on fresh scenes)."""
+    if cal_scenes:
+        L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
+    if heldout_skip:
+        L.pairs[(task, "discovery")] = _drop_scenes(*L._build(task, "discovery", 8 + int(heldout_skip)), int(heldout_skip))
+    for sp in ("discovery", "calibration"):
+        _pairs(L, task, sp)
+    _lock(L, task, arm, phases)
+    pol = L._policy(task)[0]
+    (mc, Ac), (md, Ad) = L._split("calibration"), L._split("discovery")
+    w0 = L._offline({}, "discovery")["scene_wait_original"]["mean"]
+    sgn = 1.0 if w0 is None or w0 >= 0 else -1.0
+    units, diag = {}, {}
+    for t in tensors or LB.COMPAT:
+        try:
+            Ktc, Kpc, Kbc, orow = _keys(L, pol, mc, Ac, arm, t)
+            Ktd, Kpd, Kbd, _ = _keys(L, pol, md, Ad, arm, t)
+        except (IndexError, ValueError):
+            continue
+        pname, Wf, rs = AL.weight_of(pol, t)
+        W = Wf[rs]
+        rows = np.array(orow) if t in ("model.action_head", LB.PI.HEAD) else np.arange(W.shape[0])
+        dW, inf = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd), s=sgn)
+        if not np.any(dW):
+            continue
+        full, sub = np.zeros_like(Wf), np.zeros_like(W)
+        sub[rows] = dW
+        full[rs] = sub
+        units[t] = (pname, full)
+        diag[t] = {k: inf.get(k) for k in ("heldout_share_reached", "heldout_leakage_protected", "heldout_leakage_normal",
+                                           "rel_norm")}
+        print(t, json.dumps(diag[t]), flush=True)
+    idx = list(range(len(mc)))
+    it = [i for i, m in enumerate(mc) if m["lagging_arm"] == arm and m["phase"] == "approach"]
+    ip = [i for i, m in enumerate(mc) if m["phase"] == "carry"]
+    b0, c0 = AL.outputs(pol, Ac, idx, "base"), AL.outputs(pol, Ac, idx, "cf")
+    s0 = LB.scene_wait(mc, b0, c0, it, b0)
+    con = lambda b, c, sel: np.concatenate([(c[i] - b[i])[:, mc[i]["other_rows"]].ravel() for i in sel])
+    P0 = con(b0, c0, ip)
+    names, g, D, P, T = list(units), [], [], [], []
+    for t in names:
+        r = []
+        for e in (eps, -eps):
+            ed = {units[t][0]: e * units[t][1]}
+            b1, c1 = AL.outputs(pol, Ac, idx, "base", ed), AL.outputs(pol, Ac, idx, "cf", ed)
+            s1 = LB.scene_wait(mc, b1, c1, it, b0)
+            r.append((np.mean([s1[k] - s0[k] for k in s0 if k in s1]), np.asarray(b1).ravel(), con(b1, c1, ip),
+                      con(b1, c1, it)))
+        g.append((r[0][0] - r[1][0]) / (2 * eps))
+        D.append((r[0][1] - r[1][1]) / (2 * eps))
+        P.append((r[0][2] - r[1][2]) / (2 * eps))
+        T.append((r[0][3] - r[1][3]) / (2 * eps))
+        print(t, "g", round(g[-1], 4), "drift/unit", round(float(np.sqrt(np.mean(D[-1] ** 2))), 4), flush=True)
+    g, D, P, T = np.array(g), np.stack(D, 1), np.stack(P, 1), np.stack(T, 1)
+    c, pred, Q = _allocate(g, D, P, np.linalg.norm(P0), drift_max, protected_tol)
+    cos = lambda M: {f"{names[i]}|{names[j]}": round(float(M[:, i] @ M[:, j] / max(np.linalg.norm(M[:, i]) *
+                     np.linalg.norm(M[:, j]), 1e-300)), 3) for i in range(len(names)) for j in range(i + 1, len(names))}
+    single = {t: round(float(g[i] / np.sqrt(Q[i, i])), 4) for i, t in enumerate(names)}
+    sweep = {}
+    for k in scales:
+        ed = {}
+        for i, t in enumerate(names):
+            ed[units[t][0]] = ed.get(units[t][0], 0) + k * c[i] * units[t][1]
+        r = L._offline(ed, "discovery")
+        sweep[str(k)] = {x: r.get(x) for x in ("scene_wait_gain", "normal_drift_rms", "protected_ratio", "target_ratio",
+                                               "target_wait_edited")}
+        print("scale", k, json.dumps(sweep[str(k)], default=str), flush=True)
+    L.target = None
+    return {"probe": "compose", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "direction": sgn,
+            "baseline_scene_wait": w0, "calibration_scenes": len({m["seed"] for m in mc}),
+            "heldout_scenes": sorted({int(m["seed"]) for m in md}), "tensors": diag,
+            "linear_calibration": {"waiting_gain_per_unit_edit": dict(zip(names, np.round(g, 4).tolist())),
+                                   "drift_rms_per_unit_edit": {t: round(float(np.sqrt(np.mean(D[:, i] ** 2))), 4)
+                                                               for i, t in enumerate(names)},
+                                   "max_gain_single_tensor_within_constraints": single,
+                                   "max_gain_composed_within_constraints": round(pred, 4),
+                                   "coefficients": dict(zip(names, np.round(c, 4).tolist())),
+                                   "target_response_cosines": cos(T), "drift_cosines": cos(D)},
+            "strength_sweep": {"composed": sweep}}
 
 
 def action_level(sweeps, need, c):
@@ -364,7 +509,7 @@ def verdict(files):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "verdict"])
+    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
     ap.add_argument("--arm")
@@ -395,7 +540,11 @@ def main():
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         elif a.what == "dose":
-            res = dose(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
+            res = dose(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"],
+                       phases=a.phases, tensor=(a.tensors or [None])[0], strengths=a.strengths)
+        elif a.what == "compose":
+            res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
+                          tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, a.tensors[0], a.strength, a.n or 30, a.cal_scenes)
         else:
