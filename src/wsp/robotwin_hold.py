@@ -107,11 +107,22 @@ def main(argv=None):
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     old = [json.loads(x) for x in open(a.out)] if a.resume and os.path.exists(a.out) else []
     seen, done = {r["seed"] for r in old}, sum("replicates" in r for r in old)
-    with open(a.out, "a" if a.resume else "w") as f:
+    att = a.out + ".attempts"              # seeds started; one without a row hung the client (skipped, recorded)
+    tried = {int(x) for x in open(att)} if a.resume and os.path.exists(att) else set()
+    with open(a.out, "a" if a.resume else "w") as f, open(att, "a" if a.resume else "w") as fa:
+        def put(row):
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            print(json.dumps(row), flush=True)
+        for s in sorted(tried - seen):
+            put({"seed": s, "eligible": False, "note": "client hung on this seed (watchdog restart); skipped"})
+            seen.add(s)
         while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
             s, seed = seed, seed + 1
             if s in seen:
                 continue
+            fa.write(f"{s}\n")
+            fa.flush()
             try:                                                   # upstream expert check (seed eligibility)
                 env.setup_demo(now_ep_num=0, seed=s, is_test=True, **args)
                 info = env.play_once()
@@ -119,8 +130,9 @@ def main(argv=None):
                 env.close_env()
             except Exception:
                 E.safe_close_env(env)
-                continue
+                ok = False
             if not ok:
+                put({"seed": s, "eligible": False})
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
             nom = episode(E, env, args, client, a.task, s, instr, lay)
@@ -135,9 +147,7 @@ def main(argv=None):
                     reps.append([m["success"], h["success"], o["success"]])
                 row["replicates"] = reps
                 done += 1
-            f.write(json.dumps(row) + "\n")
-            f.flush()
-            print(json.dumps(row), flush=True)
+            put(row)
     E.close_policy_client(client)
 
 

@@ -157,6 +157,10 @@ def main(argv=None):
             continue
         if os.path.exists(g + ".nosuccess"):
             continue
+        if os.path.exists(g + ".attempt"):                       # a previous run hung on this seed (watchdog restart)
+            open(g + ".nosuccess", "w").write("client hung on this seed\n")
+            continue
+        open(g + ".attempt", "w").close()
         rs = SEED_OFFSET + s
         try:                                                       # upstream expert check (seed eligibility)
             env.setup_demo(now_ep_num=0, seed=rs, is_test=True, **args)
@@ -170,6 +174,7 @@ def main(argv=None):
         if ok:
             instr = E.build_instruction(args, info, usr["instruction_type"], a.n, rs)
             rec = record(E, env, args, client, a.task, rs, instr, tuple(a.lags), a.every)
+        os.remove(g + ".attempt")
         if rec is None or not rec["success"] or not rec["captures"]:
             open(g + ".nosuccess", "w").close()
             print(json.dumps({"seed": s, "robotwin_seed": rs, "eligible": ok, "success": bool(rec and rec["success"])}),
