@@ -24,14 +24,16 @@ ASSET_ID = "RoboTwin_lerobot_v30"
 CAMERAS = ("cam_high", "cam_left_wrist", "cam_right_wrist")
 
 
-def load(ckpt_dir, train_config=TRAIN_CONFIG, asset_id=ASSET_ID, num_steps=10):
-    """Trained policy with the checkpoint's own norm stats (deterministic flow sampling seed via policy rng)."""
+def load(ckpt_dir, train_config=TRAIN_CONFIG, asset_id=ASSET_ID, num_steps=10, norm_dir=None, device=None):
+    """Trained policy with the checkpoint's own norm stats (or those of `norm_dir`, e.g. the JAX checkpoint for its
+    PyTorch conversion, which openpi detects by model.safetensors)."""
     from openpi.policies import policy_config as _pc
     from openpi.shared import normalize as _norm
     from openpi.training import config as _config
     cfg = _config.get_config(train_config)
-    norm = _norm.load(os.path.join(ckpt_dir, "assets", asset_id))
-    return _pc.create_trained_policy(cfg, ckpt_dir, norm_stats=norm, sample_kwargs={"num_steps": num_steps}), cfg
+    norm = _norm.load(os.path.join(norm_dir or ckpt_dir, "assets", asset_id))
+    kw = {"pytorch_device": device} if device else {}
+    return _pc.create_trained_policy(cfg, ckpt_dir, norm_stats=norm, sample_kwargs={"num_steps": num_steps}, **kw), cfg
 
 
 def describe(cfg):
@@ -70,13 +72,32 @@ def forward(ckpt_dir, n=5, seed=0):
             "gpu_peak_bytes": gpu_peak_bytes()}
 
 
+def parity(jax_dir, pt_dir, n=4, seed=0):
+    """JAX checkpoint vs its PyTorch conversion on the same observations and the same flow-matching noise (CPU):
+    the PyTorch copy is the one an edit would be fitted on and served from, so it must reproduce the served model."""
+    pj, cfg = load(jax_dir)
+    pp, _ = load(pt_dir, norm_dir=jax_dir, device="cpu")
+    rng, rows = np.random.default_rng(seed), []
+    for _ in range(n):
+        obs = synthetic_obs(rng)
+        noise = rng.standard_normal((cfg.model.action_horizon, cfg.model.action_dim)).astype(np.float32)
+        aj, ap = np.asarray(pj.infer(obs, noise=noise)["actions"]), np.asarray(pp.infer(obs, noise=noise)["actions"])
+        d = np.abs(aj - ap)
+        rows.append({"max_abs_diff": float(d.max()), "rms_diff": float(np.sqrt((d ** 2).mean())),
+                     "rms_action": float(np.sqrt((aj ** 2).mean())), "rel_rms": float(np.sqrt((d ** 2).mean()) /
+                                                                             max(np.sqrt((aj ** 2).mean()), 1e-12))})
+    return {"jax": jax_dir, "pytorch": pt_dir, "observations": "synthetic (uniform state, random images)",
+            "same_noise": True, "per_obs": rows, "max_rel_rms": max(r["rel_rms"] for r in rows)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["forward"])
+    p.add_argument("mode", choices=["forward", "parity"])
     p.add_argument("--ckpt", required=True)
+    p.add_argument("--pt", help="parity: PyTorch conversion dir (model.safetensors)")
     p.add_argument("--n", type=int, default=5)
     a = p.parse_args(argv)
-    print(json.dumps(forward(a.ckpt, a.n), default=str))
+    print(json.dumps(forward(a.ckpt, a.n) if a.mode == "forward" else parity(a.ckpt, a.pt, a.n), default=str))
 
 
 if __name__ == "__main__":
