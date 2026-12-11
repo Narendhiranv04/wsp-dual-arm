@@ -239,3 +239,14 @@ def test_executed_wait_is_nan_when_the_run_ends_before_the_hold():
     held = {"exec": ref["exec"].copy(), "layout": lay}
     held["exec"][20:31, 3:6] = held["exec"][20, 3:6]                   # partner frozen over the window
     assert abs(AD.executed_wait(held, ref, "left", 20, 10) - 1.0) < 1e-9
+
+
+def test_ablate_random_keeps_spectrum_and_negate():
+    import numpy as np
+    from wsp.admit import ablate
+    rng = np.random.default_rng(1)
+    d = rng.standard_normal((20, 3)) @ rng.standard_normal((3, 30))
+    r = ablate({"w": d}, "random", 0)["w"]
+    s0, s1 = np.linalg.svd(d, compute_uv=False), np.linalg.svd(r, compute_uv=False)
+    assert np.allclose(s0, s1) and abs(np.sum(r * d)) < 0.5 * np.linalg.norm(d) ** 2
+    assert np.allclose(ablate({"w": d}, "negate")["w"], -d)

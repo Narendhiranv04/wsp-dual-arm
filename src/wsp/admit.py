@@ -426,7 +426,23 @@ def _checkpoint_edit(L, task, path):
     return ed, {"composed_from": os.path.basename(path.rstrip("/")), "tensors": len(ed)}
 
 
-def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening", edited=None):
+def ablate(ed, mode, seed=0):
+    """Ablation controls of a fixed edit (diagnostic): 'negate' flips its sign; 'random' keeps each tensor's singular
+    values (so rank and Frobenius norm) but replaces its input and output singular vectors with random orthonormal ones."""
+    if mode == "negate":
+        return {k: -d for k, d in ed.items()}
+    rng, out = np.random.default_rng(seed), {}
+    for k, d in ed.items():
+        M = d.reshape(d.shape[0], -1)
+        U, S, Vt = np.linalg.svd(M, full_matrices=False)
+        r = int((S > 1e-9 * S[0]).sum())
+        Q1 = np.linalg.qr(rng.standard_normal((M.shape[0], r)))[0]
+        Q2 = np.linalg.qr(rng.standard_normal((M.shape[1], r)))[0]
+        out[k] = ((Q1 * S[:r]) @ Q2.T).reshape(d.shape)
+    return out
+
+
+def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening", edited=None, ablation=None):
     """Mechanism diagnostic of a fixed composed edit (no selection): per seed, nominal (sham) and `arm` held
     `seconds` at the target stage entry (replan executor, matched sham), original vs edited, with each arm's
     grasp/release event times, stage onsets and the final stage, so the behavioural change can be named."""
@@ -435,6 +451,8 @@ def events(L, task, arm, phases, composed, strength, seconds, n=30, split="scree
         ed, meta = _checkpoint_edit(L, task, edited)
     else:
         _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
+    if ablation:
+        ed, meta = ablate(ed, *ablation), {**meta, "ablation": list(ablation)}
     hold, trig, rows = int(round(float(seconds) * L._hz(task))), f"stage:{min(int(x) for x in phases)}", {}
     import torch
 
@@ -464,7 +482,7 @@ def events(L, task, arm, phases, composed, strength, seconds, n=30, split="scree
     L.target = None
     rows = [r for r in rows.values() if "original" in r and "edited" in r]
     return {"probe": "events", "task": task, "arm": arm, "hold_s": seconds, "edit": meta["composed_from"],
-            "scale": strength, "split": split, "drops": drop_summary(rows, arm), "rows": rows}
+            "scale": strength, "split": split, "ablation": meta.get("ablation"), "drops": drop_summary(rows, arm), "rows": rows}
 
 
 def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
@@ -666,6 +684,8 @@ def main():
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
     ap.add_argument("--edited", help="events: a saved edited checkpoint dir (edit = its parameter differences)")
+    ap.add_argument("--ablate", choices=["negate", "random"], help="events: ablation control of the edit")
+    ap.add_argument("--ablate-seed", type=int, default=0)
     ap.add_argument("--split", default="screening", help="control/events: seed split (validation = confirmation)")
     ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
     ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")
@@ -696,7 +716,8 @@ def main():
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
         elif a.what == "events":
-            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split, a.edited)
+            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split, a.edited,
+                         (a.ablate, a.ablate_seed) if a.ablate else None)
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, (a.tensors or [None])[0], a.strength, a.n or 30, a.cal_scenes,
                           composed=a.composed, hold_s=a.seconds if a.composed else None, split=a.split)
