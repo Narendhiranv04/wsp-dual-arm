@@ -17,6 +17,8 @@ import yaml
 
 OBJECTS = {"pick_dual_bottles": ["bottle1", "bottle2"], "handover_block": ["box"], "lift_pot": ["pot"]}
 PHYSICS_HZ = 250
+HZ = 30         # policy control rate of the XPolicyLab RoboTwin client (one joint command per step)
+HORIZON = 50    # pi0.5 aloha_agilex chunk: the client executes the whole 50-step chunk before re-querying
 
 
 def load_args(task, task_config):

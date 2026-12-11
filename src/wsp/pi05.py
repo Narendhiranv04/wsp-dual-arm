@@ -9,6 +9,8 @@ and for original and edited weights. Lab pair arrays: base_tok / cf_tok = sample
 shared replay-based code (allocate.outputs / layer_inputs / patch_layer, operators) runs unchanged.
 Inference only; nothing trains.
 """
+import os
+
 import numpy as np
 import torch
 
@@ -38,6 +40,8 @@ def load(path, device="cuda"):
     cfg.compile_model, cfg.gradient_checkpointing, cfg.device = False, False, device
     pol = get_policy_class("pi05").from_pretrained(path, config=cfg)
     pol.to(device).eval()
+    if not any(f.startswith("policy_preprocessor") for f in os.listdir(path)):
+        return pol, None, None     # format-converted openpi checkpoint: inputs come pre-transformed (robotwin_pi05)
     pre, post = make_pre_post_processors(policy_cfg=pol.config, pretrained_path=path,
                                          preprocessor_overrides={"device_processor": {"device": device}})
     return pol, pre, post

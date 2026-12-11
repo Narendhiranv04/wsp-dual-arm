@@ -90,14 +90,92 @@ def parity(jax_dir, pt_dir, n=4, seed=0):
             "same_noise": True, "per_obs": rows, "max_rel_rms": max(r["rel_rms"] for r in rows)}
 
 
+def lab_noise(horizon=50, dim=32):
+    """The lab's fixed flow-matching noise (pi05.noise: torch generator seed 0), as a numpy array [horizon, dim]."""
+    import torch
+    return torch.randn((1, horizon, dim), generator=torch.Generator().manual_seed(0), dtype=torch.float32)[0].numpy()
+
+
+def inputs(ckpt_dir, src_dir, out_dir, task, split, horizon=50, env_cfg="aloha_agilex", xpl_root=None):
+    """Client captures (robotwin_pairs) -> the lab's pi0.5 pair files (pi05.save_pairs format, G3.1 onset naming).
+    Each captured dict goes through the server's own encoding (XPolicyLab Pi_05 `encode_obs`) and openpi's own input
+    transforms; images (uint8, CHW, 224) and prompt tokens with the discretized state are stored exactly. With the
+    fixed lab noise, the served (JAX) model's physical chunk gives `resp` and its model-space chunk is stored for the
+    replay parity check (`ref_<split>.npz`). Nothing trains."""
+    import glob
+    import gzip
+    import pickle
+    import sys
+    sys.path.insert(0, xpl_root or os.getcwd())
+    from XPolicyLab.policy.Pi_05.model import encode_obs
+    from XPolicyLab.utils.process_data import get_robot_action_dim_info
+    from . import pi05 as PI
+    pol, cfg = load(ckpt_dir)
+    info, noise, model_out = get_robot_action_dim_info(env_cfg), lab_noise(cfg.model.action_horizon,
+                                                                            cfg.model.action_dim), []
+    orig = pol._sample_actions
+    pol._sample_actions = lambda *a, **k: (lambda o: (model_out.append(np.asarray(o)[0]), o)[1])(orig(*a, **k))
+    cams = ("base_0_rgb", "left_wrist_0_rgb", "right_wrist_0_rgb")
+
+    def sample(x):
+        enc = encode_obs(x, "joint", info)
+        t = pol._input_transform(dict(enc, images=dict(enc["images"])))
+        img = np.stack([np.asarray(t["image"][c]) for c in cams])
+        img = img if img.shape[1] == 3 else img.transpose(0, 3, 1, 2)
+        if img.dtype != np.uint8:
+            raise ValueError(f"transformed image dtype {img.dtype}: expected uint8")
+        phys = np.asarray(pol.infer(enc, noise=noise)["actions"], np.float64)
+        return {"img": img, "tok": np.asarray(t["tokenized_prompt"], np.int64),
+                "mask": np.asarray(t["tokenized_prompt_mask"], bool)}, phys, model_out[-1]
+    os.makedirs(out_dir, exist_ok=True)
+    ref, done = {"id": [], "model": [], "phys": []}, []
+    for f in sorted(glob.glob(os.path.join(src_dir, f"{task}_{split}_s*.pkl.gz"))):
+        rec = pickle.load(gzip.open(f))
+        lay = {k: slice(*v) for k, v in rec["layout"].items()}
+        rows = {a: list(range(lay[a].start, lay[a].stop)) for a in lay}
+        samples, meta = [], []
+        name = f"robotwin_{task}_pi05_{split}_s{rec['seed']}_onset.npz"     # the lab's pair-cache name
+        for cap in rec["captures"]:
+            b, bphys, bmod = sample(cap["base"])
+            samples.append(b)
+            bid = len(samples) - 1
+            ref["id"].append(f"{name}:{bid}:{cap['t']}"), ref["model"].append(bmod), ref["phys"].append(bphys)
+            for (arm, lag), x in cap["cf"].items():
+                c, cphys, _ = sample(x)
+                samples.append(c)
+                ro = rows["right" if arm == "left" else "left"]
+                meta.append({"seed": int(rec["seed"]), "t": int(cap["t"]), "lagging_arm": arm, "lag": int(lag),
+                             "stage": int(cap["stage"]), "other_rows": ro, "base_id": bid, "cf_id": len(samples) - 1,
+                             "resp": float(np.abs(cphys[:horizon, ro[:-1]] - bphys[:horizon, ro[:-1]]).max())})
+        if meta:
+            PI.save_pairs(os.path.join(out_dir, name), meta, samples,
+                          ("seed", "t", "lagging_arm", "lag", "stage", "resp", "other_rows"))
+            done.append(name)
+        print(json.dumps({"file": name, "pairs": len(meta), "samples": len(samples)}), flush=True)
+    for g in glob.glob(os.path.join(src_dir, f"{task}_{split}_s*.nosuccess")):
+        open(os.path.join(out_dir, os.path.basename(g).replace(f"{task}_", f"robotwin_{task}_pi05_")), "w").close()
+    np.savez_compressed(os.path.join(out_dir, f"ref_{task}_{split}.npz"), id=np.array(ref["id"]),
+                        model=np.stack(ref["model"]), phys=np.stack(ref["phys"]), noise=noise)
+    return {"files": done, "reference_samples": len(ref["id"])}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["forward", "parity"])
+    p.add_argument("mode", choices=["forward", "parity", "inputs"])
     p.add_argument("--ckpt", required=True)
     p.add_argument("--pt", help="parity: PyTorch conversion dir (model.safetensors)")
     p.add_argument("--n", type=int, default=5)
+    p.add_argument("--src", help="inputs: robotwin_pairs output dir")
+    p.add_argument("--out", help="inputs: the lab's pairs dir")
+    p.add_argument("--task", default="lift_pot")
+    p.add_argument("--split", default="discovery")
+    p.add_argument("--xpl-root", help="inputs: RoboTwin checkout containing XPolicyLab")
     a = p.parse_args(argv)
-    print(json.dumps(forward(a.ckpt, a.n) if a.mode == "forward" else parity(a.ckpt, a.pt, a.n), default=str))
+    if a.mode == "inputs":
+        res = inputs(a.ckpt, a.src, a.out, a.task, a.split, xpl_root=a.xpl_root)
+    else:
+        res = forward(a.ckpt, a.n) if a.mode == "forward" else parity(a.ckpt, a.pt, a.n)
+    print(json.dumps(res, default=str))
 
 
 if __name__ == "__main__":

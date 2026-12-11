@@ -342,26 +342,35 @@ def _fit(L, task, arm, phases, tensor, strength):
     return pname, full, s, w0, info, off
 
 
-def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split="screening"):
+def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split="screening", composed=None,
+            hold_s=None):
     """Diagnostic closed loop of ONE fixed analytical edit (owner item 8: is the target achievable?): the minimal-norm
     protected-null edit of `tensor` for a relative target change `strength` toward waiting, fitted on calibration
-    scenes, saved as an edited checkpoint, reloaded independently (invariance: only that tensor differs) and run
-    closed loop (nominal + each arm held at the target stage entry, matched shams) against the unedited policy on
-    `split` seeds (default screening, so validation and final-test seeds stay untouched). Admits nothing."""
+    scenes (or, with `composed`, the composed multi-layer edit of that compose result at scale `strength`), saved as
+    an edited checkpoint, reloaded independently (invariance: only the edited tensors differ) and run closed loop
+    (nominal + each arm held `hold_s` (default 2 s) at the target stage entry, matched shams) against the unedited
+    policy on `split` seeds (default screening, so validation and final-test seeds stay untouched). Admits nothing."""
     from . import closedloop as CL
     if cal_scenes:
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
-    pname, full, s, w0, info, off = _fit(L, task, arm, phases, tensor, strength)
+    if composed:
+        _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
+        s, w0, info, off, where = strength, None, {"composed": meta["composed_from"]}, meta["offline_heldout_discovery"], \
+            f"composed:{meta['tensors']} tensors"
+    else:
+        pname, full, s, w0, info, off = _fit(L, task, arm, phases, tensor, strength)
+        ed, where = {pname: full}, tensor
     (mc, Ac) = L._split("calibration")
     L.target = {"task": task, "phases": [int(p) for p in phases], "objective": "strengthen", "arm": arm,
                 "category": "diagnostic_control", "criteria": LB.criteria(PROTO, "strengthen")}
-    L.edits["control"] = {"tensors": {pname: full}, "operator": "analytic_protected_null_control", "where": tensor,
-                          "params": {"strength": s, "calibration_scenes": len({m["seed"] for m in mc})}}
-    cl = CL.closed_loop(L, "control", n=n, split=split)
+    L.edits["control"] = {"tensors": ed, "operator": "analytic_protected_null_control" + ("_composed" if composed else ""),
+                          "where": where, "params": {"strength": s, "calibration_scenes": len({m["seed"] for m in mc})}}
+    cl = CL.closed_loop(L, "control", n=n, split=split,
+                        hold=int(round(float(hold_s) * L._hz(task))) if hold_s else None)
     L.target = None
-    return {"probe": "control", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "tensor": tensor,
-            "strength": s, "baseline_scene_wait": w0, "tensor_probe": info, "offline_heldout_discovery": off,
-            "closed_loop": cl}
+    return {"probe": "control", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "tensor": where,
+            "strength": s, "hold_s": hold_s or 2.0, "baseline_scene_wait": w0, "tensor_probe": info,
+            "offline_heldout_discovery": off, "closed_loop": cl}
 
 
 def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
@@ -590,7 +599,8 @@ def main():
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
         elif a.what == "control":
-            res = control(L, a.task, a.arm, a.phases, a.tensors[0], a.strength, a.n or 30, a.cal_scenes)
+            res = control(L, a.task, a.arm, a.phases, (a.tensors or [None])[0], a.strength, a.n or 30, a.cal_scenes,
+                          composed=a.composed, hold_s=a.seconds if a.composed else None)
         else:
             res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip, a.strengths)
     res["protocol"] = PROTO

@@ -31,7 +31,8 @@ def _cfg(name):
 
 _REG = _cfg("tasks.yml")
 TASKS = {**{k: {**v, "platform": "duobench"} for k, v in _REG["duobench"].items()},
-         **{f"aloha_{k}": {**v, "platform": "aloha"} for k, v in (_REG.get("aloha") or {}).items()}}
+         **{f"aloha_{k}": {**v, "platform": "aloha"} for k, v in (_REG.get("aloha") or {}).items()},
+         **{f"robotwin_{k}": {**v, "platform": "robotwin"} for k, v in (_REG.get("robotwin") or {}).items()}}
 # one simulator stack per Python env (DuoBench needs mujoco 3.10, Gym-ALOHA 3.8): sessions select their platforms
 TASKS = {k: v for k, v in TASKS.items() if v["platform"] in os.environ.get("WSP_PLATFORMS", "duobench").split(",")}
 OBJ, SPLITS = _cfg("acceptance.yml")["objectives"], _cfg("splits.yml")
