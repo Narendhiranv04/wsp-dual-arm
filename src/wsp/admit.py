@@ -373,6 +373,40 @@ def control(L, task, arm, phases, tensor, strength, n=30, cal_scenes=None, split
             "offline_heldout_discovery": off, "closed_loop": cl}
 
 
+def drop_release(ev, t0, giver, receiver, flicker=5):
+    """C2 event metric: steps from the hold onset `t0` to the giver's first release that happens before the
+    receiver's first grasp and is not undone by a giver re-grasp within `flicker` steps (contact chatter); None if
+    the giver never lets go without receiver contact. ev = lab._events(rollout) without 'stage'."""
+    rg = [t for t, k in ev[receiver] if k == "grasp"]
+    first, g = (rg[0] if rg else float("inf")), ev[giver]
+    for i, (t, k) in enumerate(g):
+        if k == "release" and t0 <= t < first and not (i + 1 < len(g) and g[i + 1][1] == "grasp"
+                                                       and g[i + 1][0] - t <= flicker):
+            return t - t0
+    return None
+
+
+def drop_summary(rows, held_arm):
+    """Per condition: drops (giver release without receiver contact), success, paired held changes."""
+    giver = "right" if held_arm == "left" else "left"
+    out, per = {}, {}
+    for x in rows:
+        for pol in ("original", "edited"):
+            for c in ("held", "sham"):
+                if pol in x:
+                    d = drop_release(x[pol][c]["events"], x["t0"], giver, held_arm)
+                    per.setdefault((pol, c), {})[x["seed"]] = (d is not None, x[pol][c]["success"])
+    for (pol, c), v in per.items():
+        out[f"{pol}_{c}"] = {"n": len(v), "drops": sum(a for a, _ in v.values()), "success": sum(b for _, b in v.values()),
+                             "failures_with_drop": sum(a and not b for a, b in v.values())}
+    if ("original", "held") in per and ("edited", "held") in per:
+        o, e = per[("original", "held")], per[("edited", "held")]
+        d = np.array([float(e[s][0]) - float(o[s][0]) for s in o if s in e])
+        out["held_paired_drop_change"] = {**LB.boot(list(d)), "drop_to_none": int((d < 0).sum()),
+                                          "none_to_drop": int((d > 0).sum())}
+    return out
+
+
 def events(L, task, arm, phases, composed, strength, seconds, n=30, split="screening"):
     """Mechanism diagnostic of a fixed composed edit (no selection): per seed, nominal (sham) and `arm` held
     `seconds` at the target stage entry (replan executor, matched sham), original vs edited, with each arm's
@@ -406,8 +440,9 @@ def events(L, task, arm, phases, composed, strength, seconds, n=30, split="scree
             for k in ed:
                 prm[k].copy_(keep[k])
     L.target = None
+    rows = [r for r in rows.values() if "original" in r and "edited" in r]
     return {"probe": "events", "task": task, "arm": arm, "hold_s": seconds, "edit": meta["composed_from"],
-            "scale": strength, "split": split, "rows": list(rows.values())}
+            "scale": strength, "split": split, "drops": drop_summary(rows, arm), "rows": rows}
 
 
 def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
@@ -608,6 +643,7 @@ def main():
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
+    ap.add_argument("--split", default="screening", help="control/events: seed split (validation = confirmation)")
     ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
     ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")
     ap.add_argument("--strength", type=float, help="control: relative target change of the fixed edit")
@@ -637,10 +673,10 @@ def main():
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
         elif a.what == "events":
-            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30)
+            res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split)
         elif a.what == "control":
             res = control(L, a.task, a.arm, a.phases, (a.tensors or [None])[0], a.strength, a.n or 30, a.cal_scenes,
-                          composed=a.composed, hold_s=a.seconds if a.composed else None)
+                          composed=a.composed, hold_s=a.seconds if a.composed else None, split=a.split)
         else:
             res = feasibility(L, a.task, a.arm, a.phases, a.tensors, a.act, a.cal_scenes, a.heldout_skip, a.strengths)
     res["protocol"] = PROTO

@@ -132,7 +132,7 @@ protocols:
   # target physically needs, from its dose-response calibrated against the policy waiting metric (set per target
   # before use; until then 0.10). Session acceptance (offline screen, closed-loop gain under the perturbation, nominal
   # preservation, final test, invariance, budgets) is UNCHANGED.
-  G4:
+  G4: &g4
     <<: *g31
     admission:
       <<: *g3adm
@@ -141,3 +141,22 @@ protocols:
       protected_ratio_range: [0.80, 1.25]
       wait_gain_min: 0.10
       required_gain: {}               # task/arm/phase -> physically required waiting gain (dose-response calibration)
+  # G4.1 (2026-12-11; versioned BEFORE the validation confirmation below; every G4 threshold unchanged; no earlier
+  # verdict is relabelled). Event-dependence (C2) targets: the dose-response metric "executed partner waiting over the
+  # hold window" ends with the hold, while the C2 failure happens after it (ALOHA receiver lag: the giver releases the
+  # cube without receiver contact a median 52 steps after the hold onset, at re-planning; found on screening seeds with
+  # `admit events`). Physical relevance of a C2 target is therefore judged by that closed-loop event (admit.drop_release:
+  # giver release before the receiver's first grasp, contact chatter <= 5 steps excluded). A C2 target is admitted when
+  # a G4-passing fixed edit, unchanged, passes a pre-registered confirmation on validation seeds (n = 50, replan
+  # executor, matched shams, reload invariance): held success paired gain mean >= 0.25 with 95% CI lower bound > 0;
+  # held-run drop paired change 95% CI upper bound < 0; nominal success drop <= 0.10; untargeted-arm held success
+  # paired change mean >= -0.10. Session acceptance (agents) and the sealed final test are unchanged.
+  G4.1:
+    <<: *g4
+    c2_confirmation:
+      event_metric: drop_release
+      split: validation
+      seeds: 50
+      held_success_gain_min: 0.25
+      nominal_success_drop_max: 0.10
+      untargeted_held_success_change_min: -0.10

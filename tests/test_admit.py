@@ -215,3 +215,15 @@ def test_robotwin_pairs_seed_map_and_counterfactual_restores_state():
     o = RP.counterfactual_obs(env, "left", donor)
     assert np.allclose(o["q"], [10, 11, 12, 3, 4, 5]) and o["gl"] == 0.2              # only the left arm moved
     assert np.allclose(env.robot.left_entity.q, np.arange(6.0)) and env.robot.left_gripper_val == 1.0   # restored
+
+
+def test_drop_release_ignores_chatter_and_post_contact_release():
+    from wsp import admit as AD
+    ev = {"right": [(100, "grasp"), (152, "release")], "left": []}
+    assert AD.drop_release(ev, 100, "right", "left") == 52                     # dropped without receiver contact
+    ev = {"right": [(100, "grasp"), (130, "release"), (132, "grasp")], "left": []}
+    assert AD.drop_release(ev, 100, "right", "left") is None                   # contact chatter, re-grasped
+    ev = {"right": [(100, "grasp"), (260, "release")], "left": [(240, "grasp")]}
+    assert AD.drop_release(ev, 100, "right", "left") is None                   # released after the receiver grasped
+    ev = {"right": [(90, "release"), (95, "grasp")], "left": []}
+    assert AD.drop_release(ev, 100, "right", "left") is None                   # before the hold onset
