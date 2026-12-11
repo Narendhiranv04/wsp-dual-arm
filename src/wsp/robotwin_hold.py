@@ -12,6 +12,7 @@ within 20% of its episode minimum, from the nominal run). Writes one JSON line p
 """
 import argparse
 import json
+from collections import Counter
 import os
 import sys
 
@@ -106,16 +107,20 @@ def main(argv=None):
     n, done, seed = a.hold_steps, 0, a.seed_start
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     old = [json.loads(x) for x in open(a.out)] if a.resume and os.path.exists(a.out) else []
+    att = a.out + ".attempts"   # seeds started; one without a row hung the client: retried once, then skipped
+    tried = Counter(int(x) for x in open(att)) if a.resume and os.path.exists(att) else Counter()
+    hung = lambda r: r.get("note", "").startswith("client hung")
+    if any(hung(r) and tried[r["seed"]] < 2 for r in old):   # hangs are infrastructural (setup, before the policy)
+        old = [r for r in old if not (hung(r) and tried[r["seed"]] < 2)]
+        open(a.out, "w").writelines(json.dumps(r) + "\n" for r in old)
     seen, done = {r["seed"] for r in old}, sum("replicates" in r for r in old)
-    att = a.out + ".attempts"              # seeds started; one without a row hung the client (skipped, recorded)
-    tried = {int(x) for x in open(att)} if a.resume and os.path.exists(att) else set()
     with open(a.out, "a" if a.resume else "w") as f, open(att, "a" if a.resume else "w") as fa:
         def put(row):
             f.write(json.dumps(row) + "\n")
             f.flush()
             print(json.dumps(row), flush=True)
-        for s in sorted(tried - seen):
-            put({"seed": s, "eligible": False, "note": "client hung on this seed (watchdog restart); skipped"})
+        for s in sorted(k for k, c in tried.items() if c >= 2 and k not in seen):
+            put({"seed": s, "eligible": False, "note": "client hung on this seed twice (watchdog restarts); skipped"})
             seen.add(s)
         while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
             s, seed = seed, seed + 1
