@@ -159,9 +159,35 @@ def inputs(ckpt_dir, src_dir, out_dir, task, split, horizon=50, env_cfg="aloha_a
     return {"files": done, "reference_samples": len(ref["id"])}
 
 
+def replay_parity(lerobot_dir, pairs_dir, task, split="discovery"):
+    """The lab's replay (format-converted checkpoint, LeRobot env, wsp.pi05.replay with the fixed lab noise) on the
+    stored openpi-transformed inputs vs the served JAX model's model-space chunk on the same inputs and noise
+    (`ref_<task>_<split>.npz` from `inputs`). Gate for using the lab on RoboTwin: relative rms per sample."""
+    from . import pi05 as PI
+    z = np.load(os.path.join(pairs_dir, f"ref_{task}_{split}.npz"))
+    pol = PI.load(lerobot_dir)[0]
+    by_file, rows = {}, []
+    for k, ident in enumerate(z["id"]):
+        f, bid, t = str(ident).rsplit(":", 2)
+        by_file.setdefault(f, []).append((k, int(bid), int(t)))
+    for f, items in sorted(by_file.items()):
+        if not os.path.exists(os.path.join(pairs_dir, f)):
+            continue
+        _, A = PI.load_pairs([os.path.join(pairs_dir, f)])
+        out = PI.replay(pol, [b for _, b, _ in items], A["pos"])
+        for (k, _, t), o in zip(items, out):
+            ref = np.asarray(z["model"][k], np.float64)[:o.shape[0], :o.shape[1]]
+            d = o - ref
+            rows.append({"file": f, "t": t, "max_abs_diff": float(np.abs(d).max()),
+                         "rel_rms": float(np.sqrt((d ** 2).mean()) / max(np.sqrt((ref ** 2).mean()), 1e-12))})
+    rel = np.array([r["rel_rms"] for r in rows])
+    return {"samples": len(rows), "rel_rms_median": float(np.median(rel)), "rel_rms_p95": float(np.quantile(rel, 0.95)),
+            "rel_rms_max": float(rel.max()), "per_sample": rows}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["forward", "parity", "inputs"])
+    p.add_argument("mode", choices=["forward", "parity", "inputs", "replay-parity"])
     p.add_argument("--ckpt", required=True)
     p.add_argument("--pt", help="parity: PyTorch conversion dir (model.safetensors)")
     p.add_argument("--n", type=int, default=5)
@@ -173,6 +199,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.mode == "inputs":
         res = inputs(a.ckpt, a.src, a.out, a.task, a.split, xpl_root=a.xpl_root)
+    elif a.mode == "replay-parity":       # --ckpt = the format-converted LeRobot checkpoint, --out = the pairs dir
+        res = replay_parity(a.ckpt, a.out, a.task, a.split)
     else:
         res = forward(a.ckpt, a.n) if a.mode == "forward" else parity(a.ckpt, a.pt, a.n)
     print(json.dumps(res, default=str))

@@ -90,6 +90,7 @@ def main(argv=None):
     ap.add_argument("--task-config", default="demo_clean")
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--out", required=True)
+    ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
     E = _upstream(a.root)
     usr = {"task_name": a.task, "task_config": a.task_config, "policy_name": "Pi_05", "ckpt_setting": "default",
@@ -104,9 +105,13 @@ def main(argv=None):
     lay, client = layout(ld, rd), E.build_policy_client(usr)
     n, done, seed = a.hold_steps, 0, a.seed_start
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w") as f:
+    old = [json.loads(x) for x in open(a.out)] if a.resume and os.path.exists(a.out) else []
+    seen, done = {r["seed"] for r in old}, sum("replicates" in r for r in old)
+    with open(a.out, "a" if a.resume else "w") as f:
         while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
             s, seed = seed, seed + 1
+            if s in seen:
+                continue
             try:                                                   # upstream expert check (seed eligibility)
                 env.setup_demo(now_ep_num=0, seed=s, is_test=True, **args)
                 info = env.play_once()
