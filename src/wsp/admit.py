@@ -97,7 +97,7 @@ def executed_wait(held, ref, arm, t0, n):
 
 
 def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=30, reps=None, phases=None,
-         tensor=None, strengths=None):
+         tensor=None, strengths=None, composed=None):
     """Physical dose-response (owner item 8: directly specified intervention): `arm` held as in `coordination`
     while the partner executes only (1 - alpha) of each planned command increment (alpha = waiting in the sense of
     `scene_wait`: 0 = plain hold, 1 = physical oracle). Success per alpha over the competent discovery scenes gives
@@ -129,22 +129,28 @@ def dose(L, task, arm, trigger, seconds, alphas=(0.0, 0.25, 0.5, 0.75, 1.0), n=3
     res = {"probe": "dose", "task": task, "policy": L.kind, "held_arm": arm, "trigger": trigger, "hold_s": seconds,
            "replicates": reps, "scenes": len(scenes), "alphas": list(alphas),
            "by_alpha": {str(al): summ(rows, str(al)) for al in alphas}, "per_scene": list(rows.values())}
-    if tensor and strengths:                 # edited policies (alpha = 0): offline gain vs executed waiting vs success
+    edits = []                               # edited policies (alpha = 0): offline gain vs executed waiting vs success
+    for st in (strengths or []) if tensor else []:
+        pname, full, sgn, w0, _, off = _fit(L, task, arm, phases, tensor, st)
+        edits.append((f"edit{st}", {pname: full}, {"tensor": tensor, "strength": sgn, "offline_heldout_discovery": off}))
+    if composed:                             # the composed multi-layer edit of `compose` at scales `strengths`
+        edits += [(f"composed{k}", ed, meta) for k, ed, meta in _composed(L, task, arm, phases, composed, strengths)]
+    if edits:
         res["edited"] = {}
-        for st in strengths:
-            pname, full, sgn, w0, _, off = _fit(L, task, arm, phases, tensor, st)
-            prm = dict(p.named_parameters())[pname]
-            keep = prm.detach().clone()
-            PO.write_tensor(p, pname, full)
-            try:
-                er = {}
-                run(f"edit{st}", 0.0, er)
-            finally:
-                with torch.no_grad():
-                    prm.copy_(keep)
-            L.target = None
-            res["edited"][str(st)] = {"tensor": tensor, "strength": sgn, "offline_heldout_discovery": off,
-                                      **summ(er, f"edit{st}")}
+    for key, ed, meta in edits:
+        prm = dict(p.named_parameters())
+        keep = {n: prm[n].detach().clone() for n in ed}
+        for n, d in ed.items():
+            PO.write_tensor(p, n, d)
+        try:
+            er = {}
+            run(key, 0.0, er)
+        finally:
+            with torch.no_grad():
+                for n in ed:
+                    prm[n].copy_(keep[n])
+        L.target = None
+        res["edited"][key] = {**meta, **summ(er, key)}
     return res
 
 
@@ -468,6 +474,29 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
             "strength_sweep": {"composed": sweep}}
 
 
+def _composed(L, task, arm, phases, path, scales):
+    """Rebuild `compose`'s edit from its result file (coefficients) and cached unit edits: [(scale, edit, meta)]."""
+    import glob
+    r = json.load(open(path))
+    c = r["linear_calibration"]["coefficients"]
+    hits = glob.glob(os.path.join(L.log_dir, f"units_{task}_{arm}_{'-'.join(map(str, phases))}_{PROTO}_cal*.npz"))
+    if len(hits) != 1:
+        raise SystemExit(f"need exactly one unit-edit cache, found {hits}")
+    z = np.load(hits[0], allow_pickle=True)
+    pn = json.loads(str(z["meta"]))["pnames"]
+    for sp in ("discovery", "calibration"):
+        _pairs(L, task, sp)
+    _lock(L, task, arm, phases)
+    out = []
+    for k in scales or [1.0]:
+        ed = {}
+        for t, ci in c.items():
+            ed[pn[t]] = ed.get(pn[t], 0) + float(k) * ci * z[t]
+        off = {x: v for x, v in L._offline(ed, "discovery").items() if x != "scene_wait_original"}
+        out.append((k, ed, {"composed_from": os.path.basename(path), "scale": float(k), "tensors": len(c),
+                            "offline_heldout_discovery": off}))
+    return out
+
 def action_level(sweeps, need, c):
     """G4 editability: (edit, strength) pairs passing on the selection scenes (first sweep, held-out 1-8) AND
     unchanged on the fresh scenes (second sweep, 9-16): drift, protected ratio, waiting gain CI > 0 and mean >= need."""
@@ -532,6 +561,8 @@ def main():
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
+    ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
+    ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")
     ap.add_argument("--strength", type=float, help="control: relative target change of the fixed edit")
     ap.add_argument("--work", default=None, help="lab dir (pair cache); default next to --out")
     ap.add_argument("--out", required=True)
@@ -550,8 +581,11 @@ def main():
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         elif a.what == "dose":
-            res = dose(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"],
-                       phases=a.phases, tensor=(a.tensors or [None])[0], strengths=a.strengths)
+            res = dose(L, a.task, a.arm, a.trigger, a.seconds,
+                       alphas=(0.0, 0.25, 0.5, 0.75, 1.0) if a.alphas is None else tuple(a.alphas),
+                       n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"],
+                       phases=a.phases, tensor=(a.tensors or [None])[0], strengths=a.strengths,
+                       composed=a.composed)
         elif a.what == "compose":
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
                           tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))

@@ -69,7 +69,8 @@ def ground_truth(env, reward):
 
 def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None,
             replan_on_release=False, replan_at=None, **_):
-    """hold = (arm, t0, n_steps); t0 is a step or "stage:k". replay = executed commands [T, 14] (no policy).
+    """hold = (arm, t0, n_steps[, alpha]); t0 is a step or "stage:k"; alpha: the partner's partial waiting during the
+    hold (it executes (1 - alpha) of each planned increment, as in duobench.rollout). replay = executed commands [T, 14] (no policy).
     replan_on_release: query the policy afresh when a hold ends and execute that chunk from its first step (default
     False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release).
     replan_at: one extra query at that step (the matched sham for a replanned held run: same query schedule)."""
@@ -81,6 +82,7 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
         import torch      # runs of a seed then share the same noise sequence; ACT inference draws no random numbers
         torch.manual_seed(int(seed))
     rec, chunk, last, start, stage, reward, qt = {"exec": [], "gt": []}, None, None, None, 0, 0.0, 0
+    prev = None
     for t in range(max_steps):
         if replay is not None:
             if t >= len(replay):
@@ -94,6 +96,7 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
                 if release:
                     rec["replanned_at"] = t
             ex = np.asarray(chunk[t - qt], np.float64).copy()
+        raw = ex.copy()
         if hold is not None and start is None and (t >= hold[1] if isinstance(hold[1], int)
                                                    else stage >= int(hold[1].split(":")[1])):
             start = t
@@ -101,6 +104,11 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
             for a in (ARMS if hold[0] == "both" else (hold[0],)):   # "both": physical oracle (partner waits exactly)
                 js, gi = LAYOUT[a]
                 ex[js], ex[gi] = last[js], last[gi]
+            if len(hold) > 3 and hold[0] in ARMS and prev is not None:   # partial waiting (dose-response)
+                js, gi = LAYOUT[ARMS[1 - ARMS.index(hold[0])]]
+                r = list(range(js.start, js.stop)) + [gi]
+                ex[r] = last[r] + (1.0 - float(hold[3])) * (raw[r] - prev[r])
+        prev = raw
         rec["gt"].append(ground_truth(env, reward))
         if video is not None:
             rec.setdefault("frames", []).append(np.asarray(obs["pixels"]["top"])[::2, ::2].copy())
