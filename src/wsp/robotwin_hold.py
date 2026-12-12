@@ -5,8 +5,8 @@ pi0.5 aloha_agilex checkpoint, unchanged), reusing the upstream evaluation helpe
 checks and success. Adds the G2.1 hold executor: one arm's executed joint+gripper command is frozen for `hold_steps`
 from a per-seed trigger, then the policy is re-queried and that chunk executes from its first step (replan on
 release); the matched sham is the same seed without the hold but with one extra query at the release step; the
-physical oracle holds both arms. Trigger "grasp": the first step at which both grippers have closed (gripper command
-within 20% of its episode minimum, from the nominal run). Writes one JSON line per competent seed.
+physical oracle holds both arms. Trigger (from the nominal run; closed = gripper command within 20% of its episode
+minimum): "both", the first step at which both grippers have closed; "any", the first grasp of either arm. Writes one JSON line per competent seed.
 
     python -m wsp.robotwin_hold --task lift_pot --port 6131 --arm left --seeds 30 --reps 3 --out FILE
 """
@@ -38,12 +38,17 @@ def layout(ld, rd):
     return {"left": slice(0, ld + 1), "right": slice(ld + 1, ld + rd + 2)}
 
 
-def grasp_step(exe, lay, frac=0.2):
-    """First step at which both grippers are within `frac` of their episode-minimum command (closed)."""
+def grasp_step(exe, lay, frac=0.2, which="both"):
+    """First step at which both grippers (which="both") or either gripper ("any": the first grasp, e.g. the giver's
+    in a handover) is within `frac` of its episode-minimum command (closed). Grippers that never close are ignored
+    by "any" and make "both" undefined."""
     g = {a: exe[:, s.stop - 1] for a, s in lay.items()}
-    closed = np.all([g[a] <= g[a].min() + frac * (g[a][0] - g[a].min()) for a in g], axis=0)
-    idx = np.flatnonzero(closed)
-    return int(idx[0]) if len(idx) and min(g[a][0] - g[a].min() for a in g) > 1e-3 else None
+    moves = {a: g[a][0] - g[a].min() > 1e-3 for a in g}
+    cl = [g[a] <= g[a].min() + frac * (g[a][0] - g[a].min()) for a in g if moves[a]]
+    if not cl or (which == "both" and not all(moves.values())):
+        return None
+    idx = np.flatnonzero(np.all(cl, axis=0) if which == "both" else np.any(cl, axis=0))
+    return int(idx[0]) if len(idx) else None
 
 
 def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint"):
@@ -111,6 +116,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--arm", required=True, choices=["left", "right"])
     ap.add_argument("--hold-steps", type=int, default=60)
+    ap.add_argument("--trigger", default="both", choices=["both", "any"], help="hold onset: both grippers closed | first grasp")
     ap.add_argument("--seeds", type=int, default=30, help="competent seeds to probe")
     ap.add_argument("--seed-start", type=int, default=200000, help="discovery range (upstream eval uses 100000+)")
     ap.add_argument("--reps", type=int, default=3)
@@ -170,8 +176,8 @@ def main(argv=None):
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
             nom = episode(E, env, args, client, a.task, s, instr, lay)
-            t0 = grasp_step(nom["exec"], lay) if len(nom["exec"]) else None
-            row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"]}
+            t0 = grasp_step(nom["exec"], lay, which=a.trigger) if len(nom["exec"]) else None
+            row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"], "trigger": a.trigger}
             if nom["success"] and t0 is not None and a.alphas:
                 ps = lay["right" if a.arm == "left" else "left"]
                 row["dose"] = {str(al): [] for al in a.alphas}

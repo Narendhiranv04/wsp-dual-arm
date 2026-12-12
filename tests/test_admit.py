@@ -268,3 +268,15 @@ def test_robotwin_executed_wait():
     assert np.isnan(executed_wait(held[:3], ref, slice(2, 4), 5, 10))
     long = np.cumsum(np.ones((80, 4)), 0)                          # nominal ends at step 19; held run is longer
     assert abs(executed_wait(long, ref, slice(2, 4), 5, 60)) < 1e-9    # same 14-step window in both: no false motion
+
+
+def test_grasp_step_any_vs_both():
+    import numpy as np
+    from wsp.robotwin_hold import grasp_step, layout
+    lay = layout(6, 6)
+    exe = np.ones((100, 14))
+    exe[30:, 6] = 0.0      # left gripper closes at 30 (giver)
+    exe[60:, 13] = 0.0     # right gripper closes at 60 (receiver)
+    assert grasp_step(exe, lay) == 60 and grasp_step(exe, lay, which="any") == 30
+    exe[:, 13] = 1.0       # right never closes
+    assert grasp_step(exe, lay) is None and grasp_step(exe, lay, which="any") == 30
