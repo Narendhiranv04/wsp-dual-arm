@@ -99,3 +99,8 @@ The watchdog had two defects, both fixed:
 - it read "finished" from any `client exit 0` line anywhere in the accumulated log.
 
 It now restarts on a crash (last exit code of the current run ≠ 0), gives up after 6 consecutive crashes, and treats only the current run's last exit line as completion. The per-episode cache makes each restart lose at most one episode.
+Cause of the 18:41–18:58 failures: GPU memory exhaustion (47.8 of 48.9 GB in use). The device losses began about 10 min after a second agent session started concurrently with RoboTwin: GPT-OSS-120B server 3.9 GB plus its ACT lab 4.3 GB. Alongside them ran the Qwen llama.cpp server (21.7 GB), the Qwen v4 lab (5.1 GB), the π0.5 policy server (7.9–8.6 GB) and the SAPIEN client (4.7 GB). The symptoms:
+- six dose clients lost the Vulkan device within about 40 s of starting;
+- the PyTorch π0.5 server's CUDA-graph capture failed at the second policy query (`cudaErrorStreamCaptureInvalidated`).
+
+Budget rule from now on: a RoboTwin π0.5 job (~13 GB) runs only when no second LLM server shares the GPU. The RoboTwin queue now waits for the GPT-OSS session to end; Qwen and its lab may run alongside. The watchdog's exit-code parsing is fixed: a progress line on the same output line was read as the code.

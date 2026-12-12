@@ -18,7 +18,7 @@ for attempt in $(seq 1 $A); do
   done
   wait $PG 2>/dev/null; rc=$?
   [ $age -gt $STALL ] && { crashes=0; continue; }
-  last=$(tail -n +$((mark + 1)) "$LOG" | grep -a "=== client exit" | tail -1 | awk '{print $4}')
+  last=$(tail -n +$((mark + 1)) "$LOG" | grep -ao "=== client exit [0-9]*" | tail -1 | awk '{print $4}')
   [ "$last" = 0 ] && exit 0
   crashes=$((crashes + 1))
   if [ $crashes -ge 6 ]; then echo "=== watchdog: $crashes consecutive crashes (last rc=${last:-none}); giving up $(date +%T)" >> "$LOG"; exit 1; fi
