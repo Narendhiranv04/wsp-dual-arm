@@ -425,3 +425,13 @@ G4S result, carry_pot ACT phase 0, right arm lagging: **not admitted**, the same
 - Closed-loop diagnostic: partner executed waiting 0.37 [0.34, 0.40]; inheritance mean 0.63, median 0.53 (19 scenes).
 
 Phase-isolated replay diagnostic (`admit isolation`, as in the G1 physical specification): the partner grasps on schedule, then waits before the coupled lift. With the left arm delayed, 17/19 succeed against 19/19 both-delayed (ratio 0.89). With the right arm delayed, 14/19 succeed against 18/19 (ratio 0.78, just under the 0.80 that G4S uses for its own replay). Under phase isolation the approach-phase waiting is physically unnecessary, consistent with the G1 specification. The measured C1 dependence is therefore real in closed loop and physically unnecessary. What blocks G4S is the wrong-sign counterfactual-pair response, which the pair-based editability machinery relies on. A G4S.1 with a closed-loop dependence measure and the phase-isolated replay would need an action-level editability measure that tracks closed-loop waiting. This is the main open methodological gap for the suppress objective.
+
+G4 screen result, ALOHA transfer_cube giver (right arm) lag at stage 2 (expansion item b; G4 thresholds; verdict `right_stage2_1s/verdict_g4.json`). **Not admitted.** Competence, scenes, reproducible failure and the physical oracle pass. Action-level editability fails: 36 calibration scenes, 22 tensors, predicted composed gain 0.173.
+
+| Strength | Held-out 1–8 (baseline waiting 0.42): gain / drift / protected | Fresh 9–16 (baseline 0.27): gain / drift / protected |
+|---|---|---|
+| 0.5 | +0.084 / 0.038 / 0.99 | +0.128 / 0.051 / 1.19 |
+| 0.75 | +0.127 / 0.059 / 0.98 | +0.203 / 0.080 / 1.23 |
+| 1.0 | +0.167 / 0.082 / 0.97 | +0.277 / 0.114 / 1.27 |
+
+At 0.5 the selection gain is below 0.10. At 0.75 and above, drift on the fresh scenes exceeds 0.06, and so does the protected ratio from 1.0. The fresh scenes respond more strongly in both gain and drift, so no single strength passes on both scene sets. The earlier G3 rejection (tensor leakage) stands. This direction is recorded as behaviourally admissible but not editable within G4's preservation bounds by response-based composition.
