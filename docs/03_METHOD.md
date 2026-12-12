@@ -455,3 +455,26 @@ Harness defect found: once the candidate budget was spent, the orchestrator ende
 Session record on the admitted ALOHA target:
 - Qwen3.8-27B: 1 of 3 sessions accepted (v4 running);
 - GPT-OSS-120B: 0 of 2 (v1 under harness v4, v2 under v5).
+
+Agent session replication 4: `aloha_qwen27_g41_v4` (Qwen3.8-27B; harness v5; G4.1 target, brief, budgets and seeds unchanged). **No accepted edit.** The full budget was used (8 edits plus 2 compositions) and 5 completions were still truncated. Localisation: decoder L0 `linear2` and encoder L2/L3 `linear2`, not v1's encoder L1 `linear2`.
+
+| Candidate | Gain | Drift | Status |
+|---|---|---|---|
+| E01 protected contrast | +0.055 | 0.118 | evaluated, fails |
+| E02 response allocation | +0.031 | 0.006 | evaluated, fails |
+| E03 response allocation | +0.073 | 0.026 | evaluated, fails |
+| E04 response allocation | +0.068 | 0.010 | evaluated, fails |
+| E05 protected contrast | +0.032 | 0.060 | evaluated, fails |
+| E06 protected contrast | +0.055 | 0.071 | evaluated, fails |
+| E07 composition | +0.044 | 0.060 | evaluated, fails |
+| E08 AlphaEdit, decoder L0 | +0.077 | 0.064 | discovery only, last round |
+| E09 composition | +0.068 | 0.090 | discovery only, last round |
+| E10 AlphaEdit, encoder L3 | +0.047 | 0.068 | discovery only, last round |
+
+The last-round candidates were not reviewed because of the harness defect fixed in v6; none of them would pass. The programmer's own conclusion was that "the response_allocation family cannot add target gain".
+
+Session record on the admitted ALOHA target:
+- Qwen3.8-27B: 1 of 4 sessions accepted.
+- GPT-OSS-120B: 0 of 2.
+
+The only accepting session localised to encoder L1 `linear2` (state tokens) and used EMMET. The others localised elsewhere and reached at most +0.077 within the drift bound. The deciding factor is the localisation found during the session, not the operator set. Next: `aloha_qwen27_g41_v5` under harness v6, same everything else.
