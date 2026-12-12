@@ -21,6 +21,13 @@ import numpy as np
 
 
 def _upstream(root):
+    """Upstream RoboTwin evaluation helpers. Upstream hardcodes the OIDN ray-tracing denoiser; on this GPU OIDN fails
+    on every frame ('unsupported device type: CUDA', then 'invalid handle') and renders are bit-identical with the
+    denoiser off (4 cameras, mean |diff| 0.0), while camera readback occasionally hangs or loses the device. So the
+    denoiser is set to 'none' (WSP_RT_DENOISER overrides): observations are unchanged."""
+    import sapien
+    den, orig = os.environ.get("WSP_RT_DENOISER", "none"), sapien.render.set_ray_tracing_denoiser
+    sapien.render.set_ray_tracing_denoiser = lambda d: orig(den)
     sys.path[:0] = [root, os.path.join(root, "scripts")]
     import eval_policy_xpolicylab as E
     return E
