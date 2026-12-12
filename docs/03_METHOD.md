@@ -435,3 +435,5 @@ G4 screen result, ALOHA transfer_cube giver (right arm) lag at stage 2 (expansio
 | 1.0 | +0.167 / 0.082 / 0.97 | +0.277 / 0.114 / 1.27 |
 
 At 0.5 the selection gain is below 0.10. At 0.75 and above, drift on the fresh scenes exceeds 0.06, and so does the protected ratio from 1.0. The fresh scenes respond more strongly in both gain and drift, so no single strength passes on both scene sets. The earlier G3 rejection (tensor leakage) stands. This direction is recorded as behaviourally admissible but not editable within G4's preservation bounds by response-based composition.
+
+Harness v5 applies to the GPT-OSS backend as well: the same 12,288-token output cap and the same round message. This was declared before `aloha_gptoss_g41_v2`, which runs concurrently with Qwen v4. It uses a separate local llama.cpp server (port 8094, experts in host RAM) and its own lab directory, with identical target, brief, budgets and seeds.

@@ -25,7 +25,8 @@ BACKENDS = {
     # local GPT-OSS-120B (bartowski MXFP4_MOE GGUF, llama.cpp --jinja harmony template, all MoE experts in host RAM:
     # 3.9 GB GPU, ~193 tok/s prompt, ~9 tok/s generation, tool-call test 10/10; measured 2026-12-10)
     "gptoss": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "gpt-oss-120b-mxfp4", "key_env": None,
-               "sampling": {"max_tokens": 8192, "chat_template_kwargs": {"reasoning_effort": "medium"}}},
+               # harness v5 (declared before GPT-OSS G4.1 v2): output cap 8192 -> 12288, as for llamacpp
+               "sampling": {"max_tokens": 12288, "chat_template_kwargs": {"reasoning_effort": "medium"}}},
     "groq": {"url": "https://api.groq.com/openai/v1/chat/completions", "model": "openai/gpt-oss-120b",
              "key_env": "GROQ_API_KEY"},
 }
