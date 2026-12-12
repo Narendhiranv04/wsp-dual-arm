@@ -17,6 +17,7 @@ server's own observation encoding and openpi's own input transforms.
     python -m wsp.robotwin_pairs --task lift_pot --port 6131 --split discovery --n 20 --out DIR
 """
 import argparse
+import faulthandler
 import gzip
 import json
 import os
@@ -153,6 +154,7 @@ def main(argv=None):
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    faulthandler.register(__import__("signal").SIGUSR1, all_threads=True)   # stall diagnosis: kill -USR1 dumps stacks
     E = _upstream(a.root)
     usr = {"task_name": a.task, "task_config": a.task_config, "policy_name": "Pi_05", "ckpt_setting": "default",
            "protocol": "ws", "host": "localhost", "port": a.port, "action_type": "joint", "seed": 0,

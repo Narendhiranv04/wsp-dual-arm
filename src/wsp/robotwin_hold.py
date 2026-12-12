@@ -11,6 +11,7 @@ within 20% of its episode minimum, from the nominal run). Writes one JSON line p
     python -m wsp.robotwin_hold --task lift_pot --port 6131 --arm left --seeds 30 --reps 3 --out FILE
 """
 import argparse
+import faulthandler
 import json
 from collections import Counter
 import os
@@ -113,6 +114,7 @@ def main(argv=None):
     ap.add_argument("--alphas", type=float, nargs="+", help="dose mode: held runs with partner waiting alpha (no sham/oracle)")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
+    faulthandler.register(__import__("signal").SIGUSR1, all_threads=True)   # stall diagnosis: kill -USR1 dumps stacks
     E = _upstream(a.root)
     usr = {"task_name": a.task, "task_config": a.task_config, "policy_name": "Pi_05", "ckpt_setting": "default",
            "protocol": "ws", "host": "localhost", "port": a.port, "action_type": "joint", "seed": 0,
