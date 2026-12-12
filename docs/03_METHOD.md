@@ -508,3 +508,17 @@ Session record on the admitted ALOHA target:
 | GPT-OSS-120B | 0 of 2 |
 
 Each session's own localisation decides the outcome. Four different localisations appeared: state tokens at encoder L1 (v1, accepted), encoder L2/L3, decoder L0 and image tokens. Only the first gives a single-tensor edit that passes. This characterises session variability (requirement 11). Further identical sessions would add little, so none are queued. A change to how sessions localise, for example giving the investigator the patch-share probe across all layers by default, would be a protocol change requiring the owner's view.
+
+lift_pot π0.5 closed-loop control result (pre-specified diagnostic, admits nothing). Setup: composed edit at scale 1.0 vs the unedited PyTorch conversion, both served unchanged; validation scenes from RoboTwin seed 202000; left arm held 2 s at the both-grasp step; matched sham; 3 replicates. Each policy's competent scenes come from its own nominal run, and 15 scenes are competent under both.
+
+| Measure | Original | Edited | Paired change |
+|---|---|---|---|
+| Held success | 0.15 [0.05, 0.28] (20 scenes) | 0.35 [0.23, 0.47] (20 scenes) | +0.22 [0.07, 0.36] (15 common) |
+| Matched sham success | 0.98 | 0.88 | −0.09 [−0.16, −0.02] |
+| Partner executed waiting over the hold | 0.28 | 0.24 | −0.01 [−0.17, 0.15] |
+
+- **Nominal.** On the original's 20 competent scenes the edited policy succeeds nominally on 15: 5 lost, 0 gained, a nominal drop of −0.25. It needed 26 eligible seeds to collect 20 competent scenes. Its successful nominal episodes are 9% longer (median ratio 1.09), and the grasp trigger comes a median 4 steps later.
+
+**Verdict.** The held-success gain is real but comes with a nominal success drop of 0.25 (limit 0.10), a sham drop, and a general slowdown. Executed waiting during the hold is unchanged, so the gain is not produced by the waiting the dose calibration requires (+0.41). The lift_pot target therefore stays at action-level editability. Its closed-loop claim is **not supported: it fails nominal preservation**.
+
+Methodological finding: an offline drift of 0.017 on normal outputs (within 0.06) did not predict closed-loop nominal preservation for π0.5. The flow-matching action expert executes 50-step chunks, so small per-query output changes compound over a lift. A closed-loop nominal check is therefore indispensable for π0.5 edits, as the G4 acceptance already requires. Offline drift alone is not a sufficient proxy on this policy family. No smaller-scale variant is run as a re-roll. A strength sweep in closed loop (scales 0.25 and 0.5) would be a diagnostic of the gain/preservation trade-off, fixed before running if pursued.
