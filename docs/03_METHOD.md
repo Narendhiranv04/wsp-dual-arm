@@ -437,3 +437,21 @@ G4 screen result, ALOHA transfer_cube giver (right arm) lag at stage 2 (expansio
 At 0.5 the selection gain is below 0.10. At 0.75 and above, drift on the fresh scenes exceeds 0.06, and so does the protected ratio from 1.0. The fresh scenes respond more strongly in both gain and drift, so no single strength passes on both scene sets. The earlier G3 rejection (tensor leakage) stands. This direction is recorded as behaviourally admissible but not editable within G4's preservation bounds by response-based composition.
 
 Harness v5 applies to the GPT-OSS backend as well: the same 12,288-token output cap and the same round message. This was declared before `aloha_gptoss_g41_v2`, which runs concurrently with Qwen v4. It uses a separate local llama.cpp server (port 8094, experts in host RAM) and its own lab directory, with identical target, brief, budgets and seeds.
+
+Agent session replication 3: `aloha_gptoss_g41_v2` (GPT-OSS-120B, local; harness v5; G4.1 target, brief, budgets and seeds unchanged). **No accepted edit.** Harness v5 fixed budget use: all 8 candidate edits plus 2 compositions were registered, against 4 in Qwen v3.
+
+The programmer localised to encoder L0/L2 `linear2` and decoder L0, mostly with response allocation.
+
+| Candidates (discovery, held-out) | Waiting change | Drift |
+|---|---|---|
+| Response allocations (7, including a composition) | −0.004 to −0.030 (wrong sign) | ≤ 0.006 |
+| E03 rank-one, encoder L0 `linear2` | +0.051 | 0.008 |
+| E10 rank-one, decoder L0 `linear2`, strength 5 | +0.085 | 0.019 |
+
+The evaluator scored only E04 (−0.014), twice. E10 and E03 were never evaluated.
+
+Harness defect found: once the candidate budget was spent, the orchestrator ended the session before the final evaluator round, so the last round's candidates (here E10) were never reviewed. E10 would still have missed the +0.10 gain. Harness v6 (versioned now, for sessions started after it; Qwen v4 runs under v5): the budget check applies only before programming rounds, so the final evaluator round always runs.
+
+Session record on the admitted ALOHA target:
+- Qwen3.8-27B: 1 of 3 sessions accepted (v4 running);
+- GPT-OSS-120B: 0 of 2 (v1 under harness v4, v2 under v5).

@@ -205,8 +205,8 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
         if ("#" in step or resume) and role in ("programmer", "evaluator") and step != "investigator#lock":
             if any(e.get("evaluation", {}).get("accepted") for e in lab.edits.values()):
                 break
-            if lab.budget["candidate_edits"] >= lim["candidate_edits"]:   # refine while budget remains (harness rule)
-                break
+            if role == "programmer" and lab.budget["candidate_edits"] >= lim["candidate_edits"]:   # refine while budget
+                break   # remains; harness v6: the evaluator after the last programming round always runs
         if role == "programmer":
             first = "#" not in step
             lab.round_cap = lim["first_round_edits"] if first else lab.budget["candidate_edits"] + lim["edits_per_refine"]
