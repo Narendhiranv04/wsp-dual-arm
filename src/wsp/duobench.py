@@ -69,10 +69,12 @@ def ground_truth(obs, info):
 
 
 def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, video=None, capture=None,
-            replay=None, env=None, replan_on_release=False, replan_at=None):
+            replay=None, env=None, replan_on_release=False, replan_at=None, prefix=None):
     """One episode. hold=(arm, t0, n_steps[, alpha]); alpha: partner's partial waiting during the hold; t0 is a step or "stage:k" (first step at which stage >= k). replay=recorded executed actions [T, A] (no policy queries).
     replan_on_release: query afresh when a hold ends and execute that chunk from its first step (default False = fixed
     clock: the chunk index keeps running during the hold). replan_at: one extra query at that step (matched sham).
+    prefix: executed commands replayed (no query) for t < len(prefix); the policy takes over at len(prefix) with a
+    fresh query (phase-isolated branch replay, wsp.g4s1).
 
     capture: module names whose inputs are recorded at every query (with the exact input batches), for offline
     counterfactual contrasts. Returns arrays/lists; `chunks` holds (step, normalized, physical chunk) per query.
@@ -94,6 +96,8 @@ def rollout(pol, pre, post, task, seed, max_steps=900, horizon=30, hold=None, vi
             if t >= len(replay):
                 break
             raw = np.asarray(replay[t], np.float64)
+        elif prefix is not None and t < len(prefix):
+            raw = np.asarray(prefix[t], np.float64)
         else:
             release = (replan_on_release and start is not None and t == start + hold[2]) or t == replan_at
             if chunk is None or t - qt >= horizon or release:

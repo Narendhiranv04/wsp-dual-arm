@@ -199,3 +199,39 @@ protocols:
       untargeted_increase_max: 0.10
       held_success_drop_max: 0.10
       nominal_success_drop_max: 0.10
+  # G4S.1 (2026-12-13; owner-approved; versioned before any G4S.1 measurement): closed-loop suppression objective by
+  # phase-isolated branch replay (src/wsp/g4s1.py). G4S verdicts are not relabelled. Differences from G4S:
+  #  - dependence is behavioural: the partner's task-space progress given up over the hold window when the target arm
+  #    is held, in branches started from the ORIGINAL nominal state at the phase onset (held vs matched reference);
+  #  - the surrogate must first be validated per task and arm (`g4s1 validate`, discovery seeds, fixed conditions):
+  #    Spearman rho with closed-loop executed waiting >= validation_rho_min and sign agreement of every decisive paired
+  #    change; an unvalidated surrogate admits nothing;
+  #  - physical necessity uses the phase-isolated replay (`admit isolation`: partner on schedule through its own grasp,
+  #    then waits), since the full-delay replay desynchronises coupled later phases (carry_pot);
+  #  - edit coefficients come from forward finite differences of the surrogate (calibration seeds) under compose's
+  #    unchanged preservation constraint; the fixed edit must reduce surrogate dependence on held-out discovery seeds
+  #    (paired mean <= -max(reduction_min, reduction_rel x baseline), 95% CI upper bound < 0) on scenes 1-n (strength
+  #    selection) AND fresh scenes n+1-2n (same strength), with offline drift <= 0.06 and protected ratio 0.80-1.25;
+  #  - closed-loop confirmation, weight budget, held-out evaluation and reload invariance exactly as G4S.
+  G4S.1:
+    <<: *g4
+    admission:
+      <<: *g3adm
+      objective: suppress
+      editability: behavioural
+      drift_max: 0.06
+      protected_ratio_range: [0.80, 1.25]
+      dependence_min: 0.10
+      independence_min: 0.80
+      reduction_min: 0.05
+      reduction_rel: 0.25
+      validation_rho_min: 0.8
+      surrogate_scenes: 20
+      fd_eps: 0.5
+    suppress_confirmation:
+      split: validation
+      seeds: 50
+      inheritance_reduction_rel: 0.25
+      untargeted_increase_max: 0.10
+      held_success_drop_max: 0.10
+      nominal_success_drop_max: 0.10

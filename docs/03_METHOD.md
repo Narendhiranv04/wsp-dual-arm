@@ -566,3 +566,45 @@ A deterministic arm with no agent (`python -m wsp.localize grid`) also runs on t
 - the best discovery gain.
 
 With n = 3 the comparison is descriptive and makes no significance claim. Only one LLM server runs at a time, and never alongside RoboTwin π0.5 (GPU budget rule).
+
+### G4S.1: closed-loop suppression objective (owner-approved 2026-12-13; pre-registered before any G4S.1 measurement)
+
+**Motivation.** Under G4S on carry_pot phase 0, offline counterfactual-pair waiting (−0.71 left / −0.79 right) disagreed with the full-delay necessity replay and with closed-loop dependence. The owner judged this a fundamental methodological issue. G4S verdicts stand and are not relabelled.
+
+**Measure.** `src/wsp/g4s1.py`; protocol `G4S.1` in `configs/acceptance.yml`.
+- **Phase-isolated branches.** The ORIGINAL nominal run's executed commands are replayed open loop up to the phase onset t0, so every policy under test starts the phase from the same state and an edit cannot act earlier. The policy under test then takes over with a fresh query, in two branches over 2 × hold steps:
+  - target arm held for 2 s (replan on release);
+  - matched reference with no hold and the same query schedule.
+- **Behavioural dependence** = 1 − ⟨ΔP_held, ΔP_ref⟩/|ΔP_ref|², where ΔP is the partner gripper's task-space displacement over the hold window. It is the share of phase-specific progress the partner gives up. Scenes where the reference partner moves < 1 cm are skipped.
+- **Secondary measures:** joint-space executed waiting; next-event delay inheritance; branch-vs-nominal TCP deviation at t0 (replay fidelity).
+- **Weight-direction responses.** The unit edits of the G4S `compose` run (cached per tensor) are reused. For each unit edit, a forward central finite difference of the surrogate at ε = 0.5 is taken, paired per scene, on 20 calibration seeds. The coefficients are c = −Q⁻¹b/√(b'Q⁻¹b), with compose's unchanged preservation constraint Q (offline drift ≤ 0.06, protected tolerance 0.2). This is a bounded closed-form fit of interpretable coefficients: no gradient, no training.
+
+**Surrogate validation** (`g4s1 validate`; must pass for that task and arm before any admission use).
+- **Seeds:** 20 discovery seeds.
+- **Fixed conditions:**
+  - original;
+  - the existing G4S composed edit at scales 0.5 / 1 / 1.5 (fitted offline, so independent of the surrogate);
+  - its negation;
+  - a random-direction control with the same singular values.
+- **Scoring:** each condition by the surrogate, by the full closed loop (`admit._closed_dependence`: full episodes of the policy under test, held vs matched sham, executed waiting and inheritance), and by offline scene waiting (reported for contrast).
+- **Criterion:** Spearman ρ(surrogate dependence, closed-loop executed waiting) ≥ 0.8 across the conditions, AND every paired change against the original whose closed-loop 95% CI excludes 0 has the same sign under the surrogate.
+- **If validation fails,** the surrogate admits nothing on that task, and this is reported as a result about surrogate fidelity.
+
+**Admission** (`g4s1 verdict`).
+- competence;
+- behavioural dependence present: baseline mean ≥ 0.10 with CI > 0 over ≥ min_scenes;
+- physically unnecessary under the phase-isolated replay: `admit isolation` ratio ≥ 0.80 over ≥ min_scenes. This replaces the full-delay replay, which desynchronises the coupled lift;
+- surrogate validated;
+- behavioural editability: the fixed edit reduces held-out surrogate dependence. Paired mean ≤ −max(0.05, 0.25 × baseline) with CI upper bound < 0, offline drift ≤ 0.06 and protected ratio 0.80–1.25. This must hold on discovery seeds 100–119 (strength selection) AND fresh seeds 120–139 (same strength).
+
+Closed-loop confirmation, weight budget, held-out evaluation and reload invariance are unchanged from G4S (validation n = 50).
+
+**Run order.** carry_pot ACT phase 0, left then right:
+1. validate;
+2. responses;
+3. score on the selection seeds;
+4. score on the fresh seeds;
+5. isolation and competence (already measured under G4S; reused as is);
+6. verdict.
+
+Correction found while factoring compose's linear-response code (`admit._linear`): commit ec707a8 (2026-12-12) had pasted compose's `--reuse` block into `feasibility()`, so `admit feasibility` raised NameError from that date. No reported G4/G4S result used `feasibility` after that commit (all went through `compose`). The block was removed.

@@ -68,13 +68,15 @@ def ground_truth(env, reward):
 
 
 def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None,
-            replan_on_release=False, replan_at=None, trace=None, **_):
+            replan_on_release=False, replan_at=None, trace=None, prefix=None, **_):
     """hold = (arm, t0, n_steps[, alpha]); t0 is a step or "stage:k"; alpha: the partner's partial waiting during the
     hold (it executes (1 - alpha) of each planned increment, as in duobench.rollout). replay = executed commands [T, 14] (no policy).
     replan_on_release: query the policy afresh when a hold ends and execute that chunk from its first step (default
     False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release).
     replan_at: one extra query at that step (the matched sham for a replanned held run: same query schedule).
-    trace: optional callable(env) recorded before every step and at the end (task-space metrics, wsp.taskspace)."""
+    trace: optional callable(env) recorded before every step and at the end (task-space metrics, wsp.taskspace).
+    prefix: executed commands replayed (no policy query) for t < len(prefix); the policy takes over at len(prefix) with
+    a fresh query (phase-isolated branch replay, wsp.g4s1)."""
     from . import policy as P
     own = env is None
     env = env or make_env(task)
@@ -89,6 +91,8 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
             if t >= len(replay):
                 break
             ex = np.asarray(replay[t], np.float64).copy()
+        elif prefix is not None and t < len(prefix):
+            ex = np.asarray(prefix[t], np.float64).copy()
         else:
             release = (replan_on_release and start is not None and t == start + hold[2]) or t == replan_at
             if chunk is None or t - qt >= horizon or release:

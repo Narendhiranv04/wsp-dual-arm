@@ -262,13 +262,6 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
     if heldout_skip:
         L.pairs[(task, "discovery")] = _drop_scenes(*L._build(task, "discovery", 8 + int(heldout_skip)), int(heldout_skip))
-    if reuse:
-        out = _composed(L, task, arm, phases, reuse, scales)
-        keep = ("scene_wait_gain", "normal_drift_rms", "protected_ratio", "target_ratio", "target_wait_edited")
-        return {"probe": "compose", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "reused": reuse,
-                "heldout_scenes": sorted({int(m["seed"]) for m in L._split("discovery")[0]}),
-                "strength_sweep": {"composed": {str(k): {x: m["offline_heldout_discovery"].get(x) for x in keep}
-                                                for k, _, m in out}}}
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
@@ -565,28 +558,7 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
     if not os.path.exists(cache):
         np.savez(cache, meta=json.dumps({"pnames": {t: u[0] for t, u in units.items()}, "diag": diag}),
                  **{t: u[1] for t, u in units.items()})
-    idx = list(range(len(mc)))
-    it = [i for i, m in enumerate(mc) if m["lagging_arm"] == arm and m["phase"] == "approach"]
-    ip = [i for i, m in enumerate(mc) if m["phase"] == "carry"]
-    b0, c0 = AL.outputs(pol, Ac, idx, "base"), AL.outputs(pol, Ac, idx, "cf")
-    s0 = LB.scene_wait(mc, b0, c0, it, b0)
-    con = lambda b, c, sel: np.concatenate([(c[i] - b[i])[:, mc[i]["other_rows"]].ravel() for i in sel])
-    P0 = con(b0, c0, ip)
-    names, g, D, P, T = list(units), [], [], [], []
-    for t in names:
-        r = []
-        for e in (eps, -eps):
-            ed = {units[t][0]: e * units[t][1]}
-            b1, c1 = AL.outputs(pol, Ac, idx, "base", ed), AL.outputs(pol, Ac, idx, "cf", ed)
-            s1 = LB.scene_wait(mc, b1, c1, it, b0)
-            r.append((np.mean([s1[k] - s0[k] for k in s0 if k in s1]), np.asarray(b1).ravel(), con(b1, c1, ip),
-                      con(b1, c1, it)))
-        g.append((r[0][0] - r[1][0]) / (2 * eps))
-        D.append((r[0][1] - r[1][1]) / (2 * eps))
-        P.append((r[0][2] - r[1][2]) / (2 * eps))
-        T.append((r[0][3] - r[1][3]) / (2 * eps))
-        print(t, "g", round(g[-1], 4), "drift/unit", round(float(np.sqrt(np.mean(D[-1] ** 2))), 4), flush=True)
-    g, D, P, T = np.array(g), np.stack(D, 1), np.stack(P, 1), np.stack(T, 1)
+    names, g, D, P, T, P0 = _linear(L, pol, mc, Ac, arm, units, eps)
     c, pred, Q = _allocate(g, D, P, np.linalg.norm(P0), drift_max, protected_tol)
     objective = _objective()
     if objective == "suppress":        # G4S: max (-g).c under the same quadratic constraint = -c* (unit edits unchanged)
@@ -616,6 +588,34 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
                                    "coefficients": dict(zip(names, np.round(c, 4).tolist())),
                                    "target_response_cosines": cos(T), "drift_cosines": cos(D)},
             "strength_sweep": {"composed": sweep}}
+
+
+def _linear(L, pol, mc, Ac, arm, units, eps=0.1):
+    """Linear offline response of each unit edit on calibration pairs (central differences): per-scene waiting gain g,
+    normal-output drift D, protected-contrast P and target-contrast T columns, and the protected contrast P0."""
+    idx = list(range(len(mc)))
+    it = [i for i, m in enumerate(mc) if m["lagging_arm"] == arm and m["phase"] == "approach"]
+    ip = [i for i, m in enumerate(mc) if m["phase"] == "carry"]
+    b0, c0 = AL.outputs(pol, Ac, idx, "base"), AL.outputs(pol, Ac, idx, "cf")
+    s0 = LB.scene_wait(mc, b0, c0, it, b0)
+    con = lambda b, c, sel: np.concatenate([(c[i] - b[i])[:, mc[i]["other_rows"]].ravel() for i in sel])
+    P0 = con(b0, c0, ip)
+    names, g, D, P, T = list(units), [], [], [], []
+    for t in names:
+        r = []
+        for e in (eps, -eps):
+            ed = {units[t][0]: e * units[t][1]}
+            b1, c1 = AL.outputs(pol, Ac, idx, "base", ed), AL.outputs(pol, Ac, idx, "cf", ed)
+            s1 = LB.scene_wait(mc, b1, c1, it, b0)
+            r.append((np.mean([s1[k] - s0[k] for k in s0 if k in s1]), np.asarray(b1).ravel(), con(b1, c1, ip),
+                      con(b1, c1, it)))
+        g.append((r[0][0] - r[1][0]) / (2 * eps))
+        D.append((r[0][1] - r[1][1]) / (2 * eps))
+        P.append((r[0][2] - r[1][2]) / (2 * eps))
+        T.append((r[0][3] - r[1][3]) / (2 * eps))
+        print(t, "g", round(g[-1], 4), "drift/unit", round(float(np.sqrt(np.mean(D[-1] ** 2))), 4), flush=True)
+    g, D, P, T = np.array(g), np.stack(D, 1), np.stack(P, 1), np.stack(T, 1)
+    return names, g, D, P, T, P0
 
 
 def _composed(L, task, arm, phases, path, scales):
