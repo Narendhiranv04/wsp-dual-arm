@@ -608,3 +608,13 @@ Closed-loop confirmation, weight budget, held-out evaluation and reload invarian
 6. verdict.
 
 Correction found while factoring compose's linear-response code (`admit._linear`): commit ec707a8 (2026-12-12) had pasted compose's `--reuse` block into `feasibility()`, so `admit feasibility` raised NameError from that date. No reported G4/G4S result used `feasibility` after that commit (all went through `compose`). The block was removed.
+
+**G4S.1 amendment 1** (2026-12-13, before any G4S.1 validation run): the pre-registration referred to "the existing G4S composed edit". None exists for carry_pot phase 0. The G4S dependence gate failed there (offline scene waiting −0.71 left / −0.79 right), so `compose` never ran. The validation conditions are therefore built from a G4S `compose` run made now with the G4S settings unchanged (phase 0, 36 calibration scenes, allocation negated). It serves only as a fixed external edit family: its offline-chosen direction is independent of the surrogate, and the run admits nothing. Its unit edits are also the directions whose behavioural responses `g4s1 responses` measures.
+
+Smoke check (3 discovery seeds, original policy, left held 2 s):
+- branch replay fidelity: TCP deviation at t0 = 0.000 m;
+- task-space dependence 0.10 [−0.05, 0.22];
+- joint-space executed waiting 0.62 [0.40, 0.75];
+- no partner event inside the 4 s window, so inheritance is undefined at phase 0.
+
+The two behavioural measures already disagree in size. The pre-registered validation (task-space dependence against closed-loop executed waiting) decides which one, if either, tracks the closed loop.
