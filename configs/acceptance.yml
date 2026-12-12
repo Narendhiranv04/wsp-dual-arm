@@ -20,6 +20,8 @@ carry_pot_act_independent_approach:
     refine_rounds: 2                    # evaluator -> programmer feedback rounds, within the same edit budget
     first_round_edits: 4                # protocol v4 (2026-12-10): Qwen v3 spent all 8 edits in round 1, so its
     edits_per_refine: 2                 # evaluator's refine advice could not be acted on; thresholds unchanged.
+    # harness v5 (2026-12-12, before Qwen v4; budgets and thresholds unchanged): the programmer's round message states
+    # the whole budget structure (G4.1 v3 read the round-1 cap as the total), llamacpp output cap 8192 -> 12288.
     closed_loop_evaluations: 2
 
 # ---- Generic framework criteria (protocol G1, fixed 2026-12-10 before any generic-framework edit) ----------------

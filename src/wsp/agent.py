@@ -14,8 +14,9 @@ import urllib.request
 
 BACKENDS = {
     "llamacpp": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3.8-27b-q5_k_m", "key_env": None,
-                 # output cap only (decoding unchanged): a greedy 19k-token runaway held the single slot (2026-12-10)
-                 "sampling": {"max_tokens": 8192}, "no_think_retry": True},
+                 # output cap only (decoding unchanged): a greedy 19k-token runaway held the single slot (2026-12-10);
+                 # harness v5 (2026-12-12): 8192 -> 12288 (v2/v3 programmers were cut 8 and 5 times; 32k context)
+                 "sampling": {"max_tokens": 12288}, "no_think_retry": True},
     "qwen14": {"url": "http://127.0.0.1:{port}/v1/chat/completions", "model": "qwen3-14b-q8_0", "key_env": None,
                # greedy decoding loops in Qwen3 thinking mode (measured: 15k-token runaway); Qwen's recommended
                # thinking-mode sampling with a fixed seed (reproducible with one llama.cpp slot), bounded output

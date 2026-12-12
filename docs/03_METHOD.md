@@ -396,3 +396,9 @@ Session variability so far on this admitted target:
 - GPT-OSS-120B: 0 of 1.
 
 The failures are of three kinds: a different localisation (v3), a different operator choice (v2), and the selection step (GPT-OSS: an unevaluated E09 at +0.123 / 0.034, while the final pick had the wrong sign). Budget misreading and output truncation limited refinement in v2 and v3. These are harness and brief issues, not limits of the edit space: a no-agent composed edit and v1's single-tensor edit both pass. Any change to the brief, the budget wording or the output limit will be versioned before a further session, and earlier sessions are not re-scored.
+
+Harness v5 (versioned 2026-12-12 before Qwen v4; G4.1 thresholds, budgets, target, brief and seeds unchanged). Two changes:
+- The programmer's round message now states the whole budget structure: the round number, the session total and the edits used so far, and that each later round allows 2 more edits after evaluator review. Qwen v3 read the round-1 cap as the total budget.
+- The local llama.cpp output cap rises from 8,192 to 12,288 tokens, within the 32k context. Programmers were cut off 8 times in v2 and 5 times in v3.
+
+Next session: `aloha_qwen27_g41_v4`, same model and target. It is recorded under harness v5 as its own session-variability entry. v1–v3 stand as recorded.

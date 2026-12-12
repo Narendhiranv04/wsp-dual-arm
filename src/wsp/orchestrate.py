@@ -221,7 +221,13 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
                                                budget={"calls": lim["agent_calls_per_role"]}, port=port)
             extra = ""
             if role == "programmer":
-                extra = f" You may register up to {lab.round_cap - lab.budget['candidate_edits']} candidate edits in this round."
+                k = 1 if "#" not in step else int(step.split("#")[1])   # harness v5: state the whole budget structure
+                n_ref = int(rounds if rounds is not None else lim["refine_rounds"])
+                extra = (f" You may register up to {lab.round_cap - lab.budget['candidate_edits']} candidate edits in this "
+                         f"round. Budget structure: this is programming round {k} of {n_ref + 1}; the session total is "
+                         f"{lim['candidate_edits']} candidate edits ({lab.budget['candidate_edits']} used so far); after "
+                         f"this round the evaluator reviews your candidates, and each later round allows up to "
+                         f"{lim['edits_per_refine']} more edits. Reaching this round's cap does not end the session.")
             ctx = brief(lab.protocol) + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
             text, used = s.run(ctx + "\n\nTask for you: " + PROMPTS[role] + extra)
         if not (text or "").strip():
