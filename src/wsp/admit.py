@@ -702,10 +702,42 @@ def independence(L, task, arm, phases, seconds, n=30):
     """G4S physical-necessity check (open loop, no policy query in the replays): successful shams replayed with only
     `arm` delayed `seconds` at the target phase onset (partner on schedule) vs both delayed (control)."""
     p = min(int(x) for x in phases)
-    r = L.necessity(task, arm, "start" if p == 0 else f"stage:{p}", seconds, n)
+    trig = "start" if p == 0 else f"stage:{p}"
+    r = L.necessity(task, arm, trig, seconds, n)
     both = r.get("success_both_delayed_control") or 0
     return {"probe": "independence", "task": task, "arm": arm, "phases": phases, "delay_s": seconds, **r,
-            "independence_ratio": LB._r(r.get("success_one_arm_delayed", 0) / both) if both else None}
+            "independence_ratio": LB._r(r.get("success_one_arm_delayed", 0) / both) if both else None,
+            "closed_loop_diagnostic": _closed_dependence(L, task, arm, trig, seconds, n)}
+
+
+def _closed_dependence(L, task, arm, trig, seconds, n):
+    """Diagnostic (not an admission criterion): closed-loop dependence under the target hold (replan executor, matched
+    sham, protocol replicates): the partner's executed waiting over the hold window and its next-event delay
+    inheritance (delay / hold), per competent discovery scene."""
+    D, hz, (p, a, b), env = L._plat(task), L._hz(task), L._policy(task), L._envr(task)
+    hor, hold = L._horizon(task), int(float(seconds) * hz)
+    reps = LB.PROTOCOLS[PROTO]["admission"]["replicates"][LB.TASKS[task]["platform"]]
+    other, rows = "right" if arm == "left" else "left", []
+    for s in L._seeds("discovery", n):
+        nom = L._sham_run(task, s)
+        t0 = L._t0(nom, trig)
+        if not nom["success"] or t0 is None:
+            continue
+        ew, inh = [], []
+        for _ in range(reps):
+            held, sham = L._held(D, (p, a, b), task, s, (arm, t0, hold), env, hor, nom)
+            ew.append(executed_wait(held, sham, arm, t0, hold))
+            es, eh = L._events(sham), L._events(held)
+            nx = lambda ev: next(((t, k) for t, k in ev[other] if t >= t0), (None, None))
+            (ts, ks), (th, kh) = nx(es), nx(eh)
+            if ts is not None and th is not None and ks == kh:
+                inh.append((th - ts) / hold)
+        rows.append({"seed": s, "executed_wait": float(np.nanmean(ew)) if np.isfinite(ew).any() else None,
+                     "inheritance": float(np.mean(inh)) if inh else None})
+    return {"scenes": len(rows), "executed_wait": LB.boot([r["executed_wait"] for r in rows]),
+            "inheritance": LB.boot([r["inheritance"] for r in rows]),
+            "inheritance_median": LB._r(np.median([r["inheritance"] for r in rows if r["inheritance"] is not None]))
+            if any(r["inheritance"] is not None for r in rows) else None, "per_scene": rows}
 
 
 def _verdict_suppress(c, P, files):
