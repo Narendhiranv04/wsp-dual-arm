@@ -92,3 +92,10 @@ OIDN hypothesis falsified (2026-12-12, 17:22). After the denoiser was switched o
 - the watchdog acts after 6 min without log output instead of 15 min, with at least 30 attempts.
 
 Skipping is infrastructural and independent of outcome, so it cannot select scenes by result. Episodes are independent samples (π0.5 flow noise is not seeded per episode by the server), so resuming within a seed does not change the estimator.
+Device loss (2026-12-12, 18:41–18:42). Two consecutive RoboTwin clients aborted about 40 s after start with `vk::Device::waitIdle: ErrorDeviceLost` (exit 134). At the time the shared GPU ran at 100% utilisation and 85 °C: two agent sessions, two LLM servers and the RoboTwin server and client. The next client rendered normally. Hangs in camera readback and device losses are two faces of the same Vulkan instability on the shared GPU.
+
+The watchdog had two defects, both fixed:
+- it restarted only on stalls, so a crash ended the run as if finished;
+- it read "finished" from any `client exit 0` line anywhere in the accumulated log.
+
+It now restarts on a crash (last exit code of the current run ≠ 0), gives up after 6 consecutive crashes, and treats only the current run's last exit line as completion. The per-episode cache makes each restart lose at most one episode.
