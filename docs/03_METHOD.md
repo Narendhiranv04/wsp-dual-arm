@@ -402,3 +402,26 @@ Harness v5 (versioned 2026-12-12 before Qwen v4; G4.1 thresholds, budgets, targe
 - The local llama.cpp output cap rises from 8,192 to 12,288 tokens, within the 32k context. Programmers were cut off 8 times in v2 and 5 times in v3.
 
 Next session: `aloha_qwen27_g41_v4`, same model and target. It is recorded under harness v5 as its own session-variability entry. v1–v3 stand as recorded.
+
+Result, item 3: the replanning-rate probe on E05 (2026-12-12). Setup: validation seeds 300–329; receiver held 1 s at stage-2 entry; replan-on-release; matched shams; both-held oracle; original vs edited paired per seed. Each row is the executed-chunk length h.
+
+| h (steps) | Scenes reaching stage 2 | Original nominal / sham / held / oracle | Gap, sham − held | Oracle recovery | E05 held gain | E05 sham change |
+|---|---|---|---|---|---|---|
+| 10 | 3 of 30 | 0 / 0 / 0 / 0 (ACT is not competent when re-queried every 10 steps) | — | — | — | — |
+| 25 | 27 | 0.67 / 0.67 / 0.52 / 0.52 | 0.15 [0.00, 0.30] | 0.00 | +0.07 [0.00, 0.19] | −0.07 |
+| 50 | 27 | 0.85 / 0.89 / 0.59 / 0.81 | 0.30 [0.11, 0.48] | 0.22 | +0.30 [0.11, 0.48]; held reaches 0.89 = sham | +0.04 |
+| 100 (protocol) | 27 | 0.96 / 0.96 / 0.41 / 0.93 | 0.56 [0.37, 0.74] | 0.52 | +0.48 [0.30, 0.67] | −0.04 |
+
+Pre-registered readings:
+- The latency rule compares the h = 10 gap with half the h = 100 gap. Literally it triggers: 0 < 0.28. But at h = 10 the policy itself fails (no scene completes), so that comparison carries no information about coordination.
+- Over the competent range the failure grows with open-loop chunk length: 0.15 at h = 25, 0.30 at h = 50, 0.56 at h = 100. At h = 25 the gap is small and the oracle does not recover it. Reaction latency (chunking) is therefore a substantial component of the receiver-lag failure.
+- The edit is executor-robust: its held gain has CI > 0 at every h where the original gap is ≥ 0.20 (50 and 100). At both it restores held success to the matched-sham level, and shams change by at most ±0.04.
+
+Taxonomy reading: the C2 failure is partly latency-mediated. The persistent edit gives the open-loop chunk the event dependence that faster re-planning would otherwise supply, without changing the executor.
+
+G4S result, carry_pot ACT phase 0, right arm lagging: **not admitted**, the same pattern as the left arm.
+- Pair response: −0.79 [−1.10, −0.47]; 0 of 8 scenes wait.
+- Full-delay open-loop replay: 0/8 with the target arm delayed, against 6/8 for the both-delayed control.
+- Closed-loop diagnostic: partner executed waiting 0.37 [0.34, 0.40]; inheritance mean 0.63, median 0.53 (19 scenes).
+
+Phase-isolated replay diagnostic (`admit isolation`, as in the G1 physical specification): the partner grasps on schedule, then waits before the coupled lift. With the left arm delayed, 17/19 succeed against 19/19 both-delayed (ratio 0.89). Under phase isolation the approach-phase waiting is physically unnecessary, consistent with the G1 specification. The measured C1 dependence is therefore real in closed loop and physically unnecessary. What blocks G4S is the wrong-sign counterfactual-pair response, which the pair-based editability machinery relies on. A G4S.1 with a closed-loop dependence measure and the phase-isolated replay would need an action-level editability measure that tracks closed-loop waiting. This is the main open methodological gap for the suppress objective.
