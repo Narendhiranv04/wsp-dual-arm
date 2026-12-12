@@ -160,3 +160,40 @@ protocols:
       held_success_gain_min: 0.25
       nominal_success_drop_max: 0.10
       untargeted_held_success_change_min: -0.10
+  # G4S (2026-12-12; versioned before any G4S measurement; owner objective "suppress spurious dependence"): suppression
+  # of UNNECESSARY cross-arm dependence in C1 phases, the mirror of G4 with the sign reversed (G4 thresholds kept).
+  # Admission (`admit verdict` with the competence, response, independence and two compose results):
+  #  - competence as G3;
+  #  - dependence present: signed scene waiting on discovery pairs (`admit response`) mean >= dependence_min, 95% CI
+  #    lower bound > 0, >= min_scenes scenes;
+  #  - physically unnecessary (`admit independence`, open-loop replays of successful shams, no policy query): only the
+  #    target arm delayed at the phase onset, partner on schedule, succeeds at >= independence_min x the both-delayed
+  #    control, over >= min_scenes replayed shams;
+  #  - action-level editability (`admit compose`, allocation negated: max (-g).c under G4's drift/protected constraint,
+  #    the protected contrast including the untargeted direction and the coupled phases): waiting change mean
+  #    <= -max(wait_reduction_min, wait_reduction_rel x baseline waiting), 95% CI upper bound < 0, drift <= 0.06,
+  #    protected ratio 0.80-1.25, on held-out scenes 1-8 AND fresh scenes 9-16 (same edit and strength).
+  # Closed-loop confirmation of an admitted fixed edit (validation, n = 50, replan executor, matched shams, reload
+  # invariance; robust statistic as recommended after the E1 sealed test): partner grasp-delay inheritance under the
+  # target hold, paired MEDIAN change <= -inheritance_reduction_rel x the original median with bootstrap 95% CI upper
+  # bound < 0; untargeted-direction inheritance paired median increase <= untargeted_increase_max; target-held and
+  # nominal success drops <= 0.10. Earlier E1 (G1) verdicts are not relabelled.
+  G4S:
+    <<: *g4
+    admission:
+      <<: *g3adm
+      objective: suppress
+      editability: action_level
+      drift_max: 0.06
+      protected_ratio_range: [0.80, 1.25]
+      dependence_min: 0.10
+      independence_min: 0.80
+      wait_reduction_min: 0.05
+      wait_reduction_rel: 0.25
+    suppress_confirmation:
+      split: validation
+      seeds: 50
+      inheritance_reduction_rel: 0.25
+      untargeted_increase_max: 0.10
+      held_success_drop_max: 0.10
+      nominal_success_drop_max: 0.10

@@ -588,6 +588,9 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
         print(t, "g", round(g[-1], 4), "drift/unit", round(float(np.sqrt(np.mean(D[-1] ** 2))), 4), flush=True)
     g, D, P, T = np.array(g), np.stack(D, 1), np.stack(P, 1), np.stack(T, 1)
     c, pred, Q = _allocate(g, D, P, np.linalg.norm(P0), drift_max, protected_tol)
+    objective = _objective()
+    if objective == "suppress":        # G4S: max (-g).c under the same quadratic constraint = -c* (unit edits unchanged)
+        c = -c
     cos = lambda M: {f"{names[i]}|{names[j]}": round(float(M[:, i] @ M[:, j] / max(np.linalg.norm(M[:, i]) *
                      np.linalg.norm(M[:, j]), 1e-300)), 3) for i in range(len(names)) for j in range(i + 1, len(names))}
     single = {t: round(float(g[i] / np.sqrt(Q[i, i])), 4) for i, t in enumerate(names)}
@@ -602,6 +605,7 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
         print("scale", k, json.dumps(sweep[str(k)], default=str), flush=True)
     L.target = None
     return {"probe": "compose", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "direction": sgn,
+            "objective": objective,
             "baseline_scene_wait": w0, "calibration_scenes": len({m["seed"] for m in mc}),
             "heldout_scenes": sorted({int(m["seed"]) for m in md}), "tensors": diag,
             "linear_calibration": {"waiting_gain_per_unit_edit": dict(zip(names, np.round(g, 4).tolist())),
@@ -637,20 +641,22 @@ def _composed(L, task, arm, phases, path, scales):
                             "offline_heldout_discovery": off}))
     return out
 
-def action_level(sweeps, need, c):
+def action_level(sweeps, need, c, suppress=False):
     """G4 editability: (edit, strength) pairs passing on the selection scenes (first sweep, held-out 1-8) AND
-    unchanged on the fresh scenes (second sweep, 9-16): drift, protected ratio, waiting gain CI > 0 and mean >= need."""
+    unchanged on the fresh scenes (second sweep, 9-16): drift, protected ratio, waiting gain CI > 0 and mean >= need.
+    G4S (suppress): waiting change mean <= -need and CI upper bound < 0, same drift and protected bounds."""
     lo, hi = c["protected_ratio_range"]
+    gain = lambda g: (g["mean"] is not None and g["mean"] <= -need and g["ci95"][1] < 0) if suppress else \
+        (g["mean"] is not None and g["mean"] >= need and g["ci95"][0] > 0)
     ok = lambda r: (r["normal_drift_rms"] is not None and r["normal_drift_rms"] <= c["drift_max"]
                     and (r["protected_ratio"] is None or lo <= r["protected_ratio"] <= hi)
-                    and r["scene_wait_gain"]["mean"] is not None and r["scene_wait_gain"]["mean"] >= need
-                    and r["scene_wait_gain"]["ci95"][0] > 0)
+                    and gain(r["scene_wait_gain"]))
     if len(sweeps) < 2:
         return {"passing": [], "required_gain": need, "note": "needs sweeps on held-out 1-8 and fresh 9-16 scenes"}
     sel, fresh = sweeps[0]["strength_sweep"], sweeps[1]["strength_sweep"]
     passing = [{"edit": e, "strength": st, "selection": sel[e][st], "fresh": fresh[e][st]}
                for e in sel for st in sel[e] if e in fresh and st in fresh[e] and ok(sel[e][st]) and ok(fresh[e][st])]
-    return {"passing": passing, "required_gain": need,
+    return {"passing": passing, "required_gain": -need if suppress else need,
             "selection_scenes": sweeps[0]["heldout_scenes"], "fresh_scenes": sweeps[1]["heldout_scenes"]}
 
 
@@ -667,6 +673,8 @@ def verdict(files):
                key=lambda tv: tv[1]["heldout_share_reached"], default=(None, None))
     feas = [t for t, v in (fe or {}).get("tensors", {}).items() if "error" not in v and "note" not in v and v["heldout_share_reached"] >=
             c["feasible_share_min"] and max(v["heldout_leakage_protected"], v["heldout_leakage_normal"]) <= c["leakage_max"]]
+    if c.get("objective") == "suppress":                   # G4S: unnecessary dependence (C1)
+        return _verdict_suppress(c, P, files)
     checks = {"competence": bool(comp and comp["rate"] >= c["nominal_success_min"]),
               "scenes": bool(co and co["scenes"] >= c["min_scenes"]),
               "reproducible_failure": bool(co and ci_ok(co["failure_gap"], c["failure_gap_min"])),
@@ -686,9 +694,44 @@ def verdict(files):
             "inputs": [os.path.basename(f) for f in files]}
 
 
+def _objective():
+    return LB.PROTOCOLS[PROTO].get("admission", {}).get("objective", "strengthen")
+
+
+def independence(L, task, arm, phases, seconds, n=30):
+    """G4S physical-necessity check (open loop, no policy query in the replays): successful shams replayed with only
+    `arm` delayed `seconds` at the target phase onset (partner on schedule) vs both delayed (control)."""
+    p = min(int(x) for x in phases)
+    r = L.necessity(task, arm, "start" if p == 0 else f"stage:{p}", seconds, n)
+    both = r.get("success_both_delayed_control") or 0
+    return {"probe": "independence", "task": task, "arm": arm, "phases": phases, "delay_s": seconds, **r,
+            "independence_ratio": LB._r(r.get("success_one_arm_delayed", 0) / both) if both else None}
+
+
+def _verdict_suppress(c, P, files):
+    """G4S: competence, dependence present (signed scene waiting mean >= dependence_min, CI > 0), physically
+    unnecessary (one-arm-delayed open-loop replays succeed at >= independence_min of the both-delayed control),
+    action-level suppression on held-out 1-8 and fresh 9-16 (reduction >= max(min, rel x baseline), CI < 0)."""
+    comp, rs, ind = P.get("competence"), P.get("response"), P.get("independence")
+    w = (rs or {}).get("scene_wait") or {}
+    checks = {"competence": bool(comp and comp["rate"] >= c["nominal_success_min"]),
+              "dependence_present": bool(w.get("mean") is not None and w["mean"] >= c["dependence_min"] and w["ci95"][0] > 0
+                                         and w.get("n_scenes", 0) >= c["min_scenes"]),
+              "physically_unnecessary": bool(ind and ind["independence_ratio"] is not None
+                                             and ind["independence_ratio"] >= c["independence_min"]
+                                             and ind["successful_shams_replayed"] >= c["min_scenes"])}
+    sweeps = sorted((d for d in [json.load(open(f)) for f in files] if d.get("strength_sweep")),
+                    key=lambda d: min(d["heldout_scenes"]))
+    need = max(c["wait_reduction_min"], c["wait_reduction_rel"] * (w.get("mean") or 0.0))
+    extra = action_level(sweeps, need, c, suppress=True)
+    checks["action_level_editability"] = bool(extra["passing"])
+    return {"criteria": c, "objective": "suppress", "checks": checks, "admitted": all(checks.values()), **extra,
+            "signed_response": w, "inputs": [os.path.basename(f) for f in files]}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "events",
+    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "events", "independence",
                                        "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
@@ -724,6 +767,8 @@ def main():
             res = competence(L, a.task, a.n or 50)
         elif a.what == "coordination":
             res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
+        elif a.what == "independence":
+            res = independence(L, a.task, a.arm, a.phases, a.seconds, a.n or 30)
         elif a.what == "response":
             res = response(L, a.task, a.arm, a.phases)
         elif a.what == "dose":

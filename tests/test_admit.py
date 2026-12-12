@@ -280,3 +280,30 @@ def test_grasp_step_any_vs_both():
     assert grasp_step(exe, lay) == 60 and grasp_step(exe, lay, which="any") == 30
     exe[:, 13] = 1.0       # right never closes
     assert grasp_step(exe, lay) is None and grasp_step(exe, lay, which="any") == 30
+
+
+def test_g4s_suppress_verdict(tmp_path):
+    import json
+    from wsp import admit as AD, lab as LB
+    AD.PROTO = "G4S"
+    c = LB.PROTOCOLS["G4S"]["admission"]
+    sw = lambda m, lo, hi: {"composed": {"1.0": {"scene_wait_gain": {"mean": m, "ci95": [lo, hi], "n_scenes": 8},
+                                                 "normal_drift_rms": 0.03, "protected_ratio": 0.95}}}
+    docs = {"competence": {"probe": "competence", "rate": 0.66},
+            "response": {"probe": "response", "scene_wait": {"mean": 0.40, "ci95": [0.30, 0.50], "n_scenes": 16}},
+            "independence": {"probe": "independence", "independence_ratio": 0.95, "successful_shams_replayed": 19},
+            "c1": {"probe": "compose", "heldout_scenes": [1, 2], "strength_sweep": sw(-0.15, -0.2, -0.1)},
+            "c2": {"probe": "compose", "heldout_scenes": [9, 10], "strength_sweep": sw(-0.12, -0.18, -0.05)}}
+    files = []
+    for k, d in docs.items():
+        f = tmp_path / f"{k}.json"
+        f.write_text(json.dumps(d))
+        files.append(str(f))
+    v = AD.verdict(files)
+    assert v["objective"] == "suppress" and v["admitted"] and v["required_gain"] == -0.10   # max(0.05, 0.25 x 0.40)
+    docs["c2"]["strength_sweep"] = sw(-0.08, -0.15, -0.01)       # below the required reduction on fresh scenes
+    (tmp_path / "c2.json").write_text(json.dumps(docs["c2"]))
+    v = AD.verdict(files)
+    assert not v["admitted"] and not v["checks"]["action_level_editability"]
+    assert c["independence_min"] == 0.80
+    AD.PROTO = "G3"
