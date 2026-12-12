@@ -478,3 +478,33 @@ Session record on the admitted ALOHA target:
 - GPT-OSS-120B: 0 of 2.
 
 The only accepting session localised to encoder L1 `linear2` (state tokens) and used EMMET. The others localised elsewhere and reached at most +0.077 within the drift bound. The deciding factor is the localisation found during the session, not the operator set. Next: `aloha_qwen27_g41_v5` under harness v6, same everything else.
+
+lift_pot π0.5 dose-response result. Setup: left arm held 2 s at the both-grasp step; 20 competent discovery scenes; 3 replicates; 5 further scenes were skipped for infrastructural hangs, independent of outcome. Scene means with 95% CI:
+
+| Partner waiting α | Success | Executed waiting |
+|---|---|---|
+| 0 (plain hold) | 0.22 [0.12, 0.33] | 0.22 [0.14, 0.30] |
+| 0.25 | 0.25 [0.12, 0.42] | 0.43 [0.36, 0.48] |
+| 0.5 | 0.82 [0.65, 0.95] | 0.64 [0.60, 0.68] |
+| 0.75 | 0.97 [0.90, 1.00] | 0.82 [0.79, 0.84] |
+| 1.0 (oracle) | 0.95 [0.85, 1.00] | 1.00 |
+
+Recovery is a threshold: success stays at plain-hold level up to executed waiting 0.43 and jumps between 0.43 and 0.64.
+
+Pre-registered rule: α = 0.5 is the smallest level whose success lower bound (0.65) exceeds the plain-hold upper bound (0.33). The required executed waiting is therefore 0.64, a **required executed-waiting gain of +0.41** over the plain hold. The conversion to the offline metric uses the edit's executed waiting in the closed-loop control (computed from the cached held-run commands), which is now running.
+
+The admitted composed edit's offline gain is +0.113 on a 0.094 baseline. On ALOHA, offline gains of this size gave executed gains far below +0.4. Unless the control shows otherwise, the lift_pot admission stands as action-level editability, and the closed-loop claim would be reported as not physically meaningful at the achievable response, as pre-registered.
+
+Agent session replication 5: `aloha_qwen27_g41_v5` (Qwen3.8-27B; harness v6; everything else unchanged). **No accepted edit.**
+- 4 candidates: three response allocations over encoder L2/L3 and decoder L0, at +0.032, +0.041 and +0.049 with drift ≤ 0.007; and a decoder L0 protected contrast at +0.057, drift 0.118.
+- The refinement rounds registered nothing new.
+- The investigator localised the effect to the image ("top") token group.
+
+Session record on the admitted ALOHA target:
+
+| Model | Accepted |
+|---|---|
+| Qwen3.8-27B | 1 of 5 |
+| GPT-OSS-120B | 0 of 2 |
+
+Each session's own localisation decides the outcome. Four different localisations appeared: state tokens at encoder L1 (v1, accepted), encoder L2/L3, decoder L0 and image tokens. Only the first gives a single-tensor edit that passes. This characterises session variability (requirement 11). Further identical sessions would add little, so none are queued. A change to how sessions localise, for example giving the investigator the patch-share probe across all layers by default, would be a protocol change requiring the owner's view.
