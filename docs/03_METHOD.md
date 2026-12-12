@@ -533,3 +533,36 @@ Reported per scale:
 - executed waiting.
 
 The scale-1.0 result stands as recorded whatever the sweep shows.
+
+### Localisation protocol, harness v7 (owner-approved 2026-12-13; pre-registered before any v7 run)
+
+The owner approved one protocol change: give agents a generic per-layer patch-share probe by default, without privileging any location. Harness v7 (`src/wsp/localize.py`, `orchestrate.role_tools`) adds a `localize` tool. The tool patches every candidate location of the policy:
+- every encoder, decoder and action-head site;
+- every compatible tensor's module;
+- each encoder token group.
+
+For each location it reports the share of the target contrast and of the protected contrast, sorted by selectivity (target share − protected share). Residual-path layer outputs with all tokens patched are flagged as trivial. Once a target is locked, the per-tensor editability headroom is appended. Nothing about E05's location (encoder L1, state tokens) is encoded anywhere. The probe uses discovery pairs only and does not draw on the probe budget, because it is replay without rollouts.
+
+Arms (`wsp g1 --localization`), all under protocol G4.1 on the same task and with the same budgets:
+
+| Arm | Investigator / programmer tools | Programmer context |
+|---|---|---|
+| `patch` (v6, reference) | per-site `patch` | as v6 |
+| `map` (v7 default) | `patch` + `localize` | map of the locked target, given by default |
+| `nopatch` (comparison) | no `patch`, no `localize` | as v6 |
+
+A deterministic arm with no agent (`python -m wsp.localize grid`) also runs on the same task:
+- It locks the same target as the deterministic declaration: aloha_transfer_cube, phase 2, C2, strengthen, left arm.
+- It fits every compatible tensor × operator {emmet, alphaedit, memit, protected_contrast, rank_one} × strength {0.5, 1, 2} × k {3, 8} on calibration pairs and scores each fit on held-out discovery pairs. Validation is never used for this.
+- **Analysis (fixed now).** For each tensor × operator cell, take the best constrained discovery gain (drift ≤ 0.06, protected ratio 0.80–1.25; otherwise 0). Then report:
+  - the two-way variance shares (eta²) of location, operator and their interaction;
+  - screen-pass counts per tensor and per operator (screen = drift ≤ 0.06, protected ratio 0.80–1.25, gain ≥ 0.10 with CI > 0).
+- **Interpretation.** "Causal localisation matters more than operator selection" is supported if eta²(location) > eta²(operator) and the passes concentrate in fewer tensors than operators. Otherwise it is not supported, and the result is reported either way. Multi-layer editing is not presumed to be a contribution.
+- **Deterministic localisation** (`localize.pick`, rule fixed now). Take the map's top tensor by best non-trivial selectivity, with ties broken by editability headroom. Among its grid fits, take the screen-passing fit with the largest discovery gain. That single selection is then evaluated once under the standard G4.1 evaluator on development validation.
+
+**Session plan.** Three Qwen3.8-27B sessions per agent arm (map, nopatch). The existing v1–v5 sessions serve as the patch reference, so no new patch sessions are needed. If the GPU budget allows, one GPT-OSS-120B session per arm is added. Per arm we report:
+- the acceptance count;
+- the localisations chosen;
+- the best discovery gain.
+
+With n = 3 the comparison is descriptive and makes no significance claim. Only one LLM server runs at a time, and never alongside RoboTwin π0.5 (GPU budget rule).

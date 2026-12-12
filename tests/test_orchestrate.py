@@ -53,7 +53,14 @@ def test_orchestrator_enforces_evaluation(monkeypatch, tmp_path):
     assert lab.calls == [("E01_x", False), ("E01_x", True)]      # evaluator skipped the tool: harness ran both
     assert v["accepted"] == ["E01_x"] and "deterministic" in v["notes"]["evaluator"]
     assert v["notes"]["analyst"].startswith("[orchestrator digest")
-    assert set(O.SPECS) == set(sum(O.ROLE_TOOLS.values(), []))
+    assert set(O.SPECS) == set(sum((O.role_tools(r, "map") for r in O.ROLE_TOOLS), []))
+    assert v["harness"] == {"version": "v7", "localization": "patch"}
+    seen = {}
+    monkeypatch.setattr(O.LZ, "localization_map", lambda lab_: seen.setdefault("map", {"locations": ["X_MAP"]}))
+    script["programmer"] = lambda s: seen.setdefault("ctx", s.messages[0]["content"]) and s.tools["edit"]["fn"]()
+    (tmp_path / "m").mkdir()
+    v = O.run("llamacpp", str(tmp_path / "m"), rounds=1, localization="map")
+    assert "X_MAP" in seen["ctx"] and v["harness"]["localization"] == "map"
     assert "edit" not in O.ROLE_TOOLS["evaluator"] and "declare_target" not in O.ROLE_TOOLS["programmer"]
 
 

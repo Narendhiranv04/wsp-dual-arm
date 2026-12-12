@@ -1,0 +1,192 @@
+"""Localisation protocol (harness v7, owner-approved 2026-12-13) and the localisation-vs-operator experiment.
+
+The localisation map is a generic per-site activation-patching probe over every candidate location of the policy:
+the encoder, decoder and action-head sites, and each encoder token group. It reports the share of the target
+contrast and of the protected contrast that each location carries, plus the editability headroom of every
+compatible tensor. No location is privileged or hard-coded. Under harness v7 the investigator has it as a tool
+(`localize`), and the orchestrator gives the programmer the map of the locked target by default.
+
+The grid is a deterministic arm with no agent. Every compatible tensor × operator × strength × k is fitted on
+calibration pairs and scored on held-out discovery pairs (never on validation). It answers whether the location or
+the operator explains editability: two-way variance shares of the best constrained gain, and pass counts per
+location and per operator. The deterministic-localisation pipeline picks the map's top tensor by a rule fixed in
+advance (`pick`). Its selection is then evaluated on development validation exactly once.
+"""
+import argparse
+import json
+import os
+
+import numpy as np
+
+from . import lab as LB
+
+TRIVIAL = "residual-path layer output with all tokens patched carries the whole contrast by construction"
+
+
+def candidates(lab):
+    """All patchable locations: every site and compatible tensor (deduplicated by module), and for encoder-side
+    modules each token group of the policy."""
+    groups = list(lab._groups())
+    out, seen = [], set()
+    for s in LB.SITES + LB.COMPAT:
+        mod = s.removesuffix(".value")
+        if mod in seen:
+            continue
+        seen.add(mod)
+        out.append((s, None))
+        if s.startswith("model.encoder"):
+            out += [(s, g) for g in groups]
+    return out
+
+
+def localization_map(lab, arm=None, task=None, phases=None):
+    """Patch shares of the target (and protected) contrast per location, sorted by selectivity
+    (target share - protected share), plus per-tensor editability headroom once a target is locked."""
+    T = lab.target or {}
+    arm, task = arm or T.get("arm"), task or T.get("task")
+    phases = phases or T.get("phases")
+    if arm is None or task is None:
+        return {"error": "give arm and task (or lock a target first)"}
+    rows = []
+    for site, tok in candidates(lab):
+        try:
+            r = lab.patch(site, arm, tokens=tok, task=task, phases=phases)
+        except Exception as e:          # a site this policy does not expose
+            rows.append({"site": site, "tokens": tok, "error": str(e)[:120]})
+            continue
+        t, p = r["share_of_target_contrast"], r["share_of_protected_contrast"]
+        row = {"site": site, "tokens": tok, "target_share": t, "protected_share": p,
+               "selectivity": None if t is None or p is None else round(t - p, 4)}
+        if tok is None and not site.endswith(("linear1", "linear2", ".value")) and site != "model.action_head":
+            row["note"] = TRIVIAL
+        rows.append(row)
+    key = lambda r: (r.get("note") is None, r.get("selectivity") if r.get("selectivity") is not None else -9)
+    out = {"arm": arm, "task": task, "phases": phases, "locations": sorted(rows, key=key, reverse=True),
+           "note": "every candidate location of the policy; none privileged. Selectivity = target share - protected share."}
+    if lab.target is not None:
+        out["editability"] = lab.editability().get("tensors")
+    return out
+
+
+def tensor_scores(m):
+    """Location score per compatible tensor (rule fixed 2026-12-13): the best selectivity over the tensor's own site
+    rows (any token group); ties broken by editability headroom (contrast_outside_normal_90)."""
+    best = {}
+    for r in m["locations"]:
+        t = r["site"]
+        if t in LB.COMPAT and r.get("selectivity") is not None and r.get("note") is None:
+            best[t] = max(best.get(t, -9), r["selectivity"])
+    ed = m.get("editability") or {}
+    head = lambda t: (ed.get(t) or {}).get("contrast_outside_normal_90") or 0.0
+    return sorted(((t, s, head(t)) for t, s in best.items()), key=lambda x: (x[1], x[2]), reverse=True)
+
+
+def _ok(d, drift_max=0.06, prot=(0.80, 1.25)):
+    g = (d.get("scene_wait_gain") or {})
+    return bool(d.get("normal_drift_rms") is not None and d["normal_drift_rms"] <= drift_max
+                and (d.get("protected_ratio") is None or prot[0] <= d["protected_ratio"] <= prot[1])
+                and g.get("mean") is not None and g["mean"] >= 0.10 and (g.get("ci95") or [0])[0] > 0)
+
+
+def grid(lab, operators, strengths, ks, tensors=None, out_path=None):
+    """Fit every (tensor, operator, strength, k) on calibration pairs and record its held-out DISCOVERY metrics."""
+    lab.lim = {**lab.lim, "candidate_edits": 10 ** 6}
+    lab.round_cap, rows = None, []
+    for t in tensors or LB.COMPAT:
+        for op in operators:
+            for s in strengths:
+                for k in ks:
+                    try:
+                        r = lab.edit(op, t, strength=s, k=k)
+                    except Exception as e:
+                        r = {"error": str(e)[:200]}
+                    row = {"tensor": t, "operator": op, "strength": s, "k": k}
+                    if "error" in r:
+                        rows.append({**row, "error": r["error"][:200]})
+                        continue
+                    d = lab.edits[r["edit_id"]].get("discovery") or {}
+                    lab.edits[r["edit_id"]]["tensors"] = {}          # keep memory bounded (refit if selected)
+                    rows.append({**row, "edit_id": r["edit_id"], "discovery": d, "screen_pass": _ok(d)})
+                    print(json.dumps({k2: rows[-1][k2] for k2 in ("tensor", "operator", "strength", "k", "screen_pass")}
+                                     | {"gain": (d.get("scene_wait_gain") or {}).get("mean"),
+                                        "drift": d.get("normal_drift_rms")}), flush=True)
+        if out_path:
+            json.dump({"rows": rows}, open(out_path, "w"), indent=1, default=str)
+    return rows
+
+
+def decompose(rows, drift_max=0.06):
+    """Best constrained discovery gain per (tensor, operator) (max over strength and k with drift <= drift_max and
+    protected ratio in range; else 0), then the two-way variance shares of tensor and operator main effects
+    (eta squared, balanced table), and pass counts."""
+    T = sorted({r["tensor"] for r in rows})
+    O = sorted({r["operator"] for r in rows})
+    best = np.zeros((len(T), len(O)))
+    for r in rows:
+        d = r.get("discovery") or {}
+        g = (d.get("scene_wait_gain") or {}).get("mean")
+        if g is None or d.get("normal_drift_rms") is None or d["normal_drift_rms"] > drift_max:
+            continue
+        if d.get("protected_ratio") is not None and not 0.80 <= d["protected_ratio"] <= 1.25:
+            continue
+        i, j = T.index(r["tensor"]), O.index(r["operator"])
+        best[i, j] = max(best[i, j], g)
+    m = best.mean()
+    ss_t = len(O) * ((best.mean(1) - m) ** 2).sum()
+    ss_o = len(T) * ((best.mean(0) - m) ** 2).sum()
+    ss = ((best - m) ** 2).sum()
+    passes = [r for r in rows if r.get("screen_pass")]
+    return {"tensors": T, "operators": O, "best_constrained_gain": np.round(best, 4).tolist(),
+            "eta2_location": round(float(ss_t / ss), 4) if ss else None,
+            "eta2_operator": round(float(ss_o / ss), 4) if ss else None,
+            "eta2_interaction": round(float((ss - ss_t - ss_o) / ss), 4) if ss else None,
+            "passes_by_tensor": {t: sum(r["tensor"] == t for r in passes) for t in T},
+            "passes_by_operator": {o: sum(r["operator"] == o for r in passes) for o in O},
+            "n_fits": len(rows), "n_errors": sum("error" in r for r in rows), "n_screen_pass": len(passes)}
+
+
+def pick(m, rows):
+    """Deterministic localisation (rule fixed 2026-12-13): the top tensor by `tensor_scores`; among its grid fits,
+    the screen-passing one with the largest discovery gain (else the largest constrained gain)."""
+    sc = tensor_scores(m)
+    if not sc:
+        return None
+    top = sc[0][0]
+    cand = [r for r in rows if r["tensor"] == top and "error" not in r]
+    gain = lambda r: (r["discovery"].get("scene_wait_gain") or {}).get("mean") or -9
+    pas = [r for r in cand if r["screen_pass"]]
+    return {"tensor": top, "scores": sc[:5], "selected": max(pas or cand, key=gain, default=None)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=["map", "grid"])
+    ap.add_argument("--task", default="aloha_transfer_cube")
+    ap.add_argument("--phases", type=int, nargs="+", default=[2])
+    ap.add_argument("--category", default="C2")
+    ap.add_argument("--objective", default="strengthen")
+    ap.add_argument("--arm", default="left")
+    ap.add_argument("--protocol", default="G4.1")
+    ap.add_argument("--operators", nargs="+", default=["emmet", "alphaedit", "memit", "protected_contrast", "rank_one"])
+    ap.add_argument("--strengths", type=float, nargs="+", default=[0.5, 1.0, 2.0])
+    ap.add_argument("--ks", type=int, nargs="+", default=[3, 8])
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    lab = LB.Lab(os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol=a.protocol)
+    lab.make_pairs(a.task, 8)
+    r = lab.declare_target(a.task, a.phases, a.category, a.objective, a.arm, rationale="deterministic arm (no agent)")
+    if "error" in r:
+        raise SystemExit(json.dumps(r))
+    m = localization_map(lab)
+    res = {"target": lab.target and {k: lab.target[k] for k in ("task", "phases", "category", "objective", "arm")},
+           "map": m, "tensor_scores": tensor_scores(m)}
+    if a.what == "grid":
+        rows = grid(lab, a.operators, a.strengths, a.ks, out_path=a.out + ".rows.json")
+        res.update(decomposition=decompose(rows), deterministic_pick=pick(m, rows))
+    json.dump(res, open(a.out, "w"), indent=1, default=str)
+    print(json.dumps({k: v for k, v in res.items() if k not in ("map", "rows")}, default=str)[:3000])
+
+
+if __name__ == "__main__":
+    main()

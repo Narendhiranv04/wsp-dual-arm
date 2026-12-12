@@ -118,6 +118,9 @@ def main(argv=None):
     g1.add_argument("--port", type=int, default=8091)
     g1.add_argument("--rounds", type=int, help="refinement rounds (default: acceptance.yml budget)")
     g1.add_argument("--resume", help="previous session dir: inherit its locked target and candidates")
+    g1.add_argument("--localization", default="patch", choices=["patch", "map", "nopatch"],
+                    help="harness v7: patch (v6 tools) | map (+ generic localisation map, given to the programmer by "
+                         "default) | nopatch (comparison arm without patch-share information)")
     g1.add_argument("--protocol", default="G1", help="acceptance protocol (configs/acceptance.yml): G1 | G2 | G2.1 (G2 + replan-on-release hold executor) | G3 (G2.1 + admitted targets only, per-scene signed absolute screen) | G3.1 (G3 + stage-onset counterfactual pairs)")
     rp = sub.add_parser("report", help="no-agent ablations and PoC packaging (carry_pot ACT)")
     rp.add_argument("what", choices=["compose-sweep", "bidir", "closed", "assemble", "test", "tokens"])
@@ -141,7 +144,7 @@ def main(argv=None):
         aloha.main(a.task, a.checkpoint, a.seeds, a.out, a.horizon, [(x, t, float(d)) for x, t, d in a.hold])
     elif a.cmd == "g1":
         from wsp import orchestrate
-        v = orchestrate.run(a.backend, a.out, a.port, a.rounds, a.resume, a.protocol)
+        v = orchestrate.run(a.backend, a.out, a.port, a.rounds, a.resume, a.protocol, a.localization)
         print(json.dumps({"target": v["target"] and {k: v["target"][k] for k in ("task", "phases", "category")},
                           "accepted": v["accepted"], "candidates": len(v["edits"])}, default=str))
     elif a.cmd == "report":

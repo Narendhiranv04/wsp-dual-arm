@@ -11,7 +11,7 @@ import json
 import os
 import time
 
-from . import agent, lab as LB
+from . import agent, lab as LB, localize as LZ
 
 S, I, N = {"type": "string"}, {"type": "integer"}, {"type": "number"}
 ARM = {"enum": ["left", "right"], "description": "the DELAYED (lagging / held) arm; the measured contrast is the OTHER "
@@ -55,6 +55,10 @@ SPECS = {
               "site (optionally one encoder token group). Patching ALL tokens of a layer on the residual path "
               "carries the whole contrast (1.0) by construction; token groups and linear2 sites are informative.", {"layer": SITE, "arm": ARM, "tokens": TOK, "task": TASK,
               "phases": {"type": "array", "items": I}}, ["layer", "arm"]),
+    "localize": ("Localisation map: activation patching at EVERY candidate location of the policy (encoder, decoder "
+                 "and action-head sites; each encoder token group): share of the target and protected contrasts each "
+                 "carries, sorted by selectivity, plus per-tensor editability headroom once a target is locked. No "
+                 "location is privileged.", {"arm": ARM, "task": TASK, "phases": {"type": "array", "items": I}}, []),
     "subspace": ("Feature-subspace overlap of target vs protected contrasts at a site/token group: principal cosines, "
                  "energy outside protected and normal subspaces.", {"layer": SITE, "arm": ARM, "tokens": TOK, "k": I,
                  "task": TASK, "phases": {"type": "array", "items": I}}, ["layer", "arm"]),
@@ -140,9 +144,21 @@ def _unsuitable(lab):
                and set(r.get("phases") or []) & set(T.get("phases") or []) for r in lab.records)
 
 
-def tools_for(lab, role):
+def role_tools(role, localization="patch"):
+    """Harness v7 localisation modes: patch (v6: the per-site patch tool), map (+ the generic localisation map as a
+    tool and, for the programmer, by default), nopatch (comparison arm: no patch-share information)."""
+    t = list(ROLE_TOOLS[role])
+    if localization == "map" and role in ("investigator", "programmer"):
+        t.insert(t.index("patch") + 1, "localize")
+    if localization == "nopatch":
+        t = [x for x in t if x != "patch"]
+    return t
+
+
+def tools_for(lab, role, localization="patch"):
+    fn = lambda n: (lambda **kw: LZ.localization_map(lab, **kw)) if n == "localize" else getattr(lab, n)
     return {n: {"description": SPECS[n][0], "schema": {"type": "object", "properties": SPECS[n][1], "required": SPECS[n][2]},
-                "fn": getattr(lab, n)} for n in ROLE_TOOLS[role]}
+                "fn": fn(n)} for n in role_tools(role, localization)}
 
 
 KEYS = ("target_ratio", "untargeted_direction_ratio", "protected_ratio", "normal_drift_rms", "target_wait_ratio")
@@ -174,7 +190,7 @@ def state(lab):
             "candidates": {k: cand(v) for k, v in lab.edits.items()}, "budget_used": lab.budget}
 
 
-def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
+def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1", localization="patch"):
     """resume: a previous session directory; its locked target, candidates and notes carry over and the session
     starts at the programmer (diagnosis and the lock are inherited, not repeated)."""
     lab, lim = LB.Lab(log_dir, protocol), LB.OBJ["budgets"]
@@ -190,7 +206,7 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
         order = ["programmer", "evaluator"]
     for r in range(int(rounds if rounds is not None else lim["refine_rounds"])):
         order += [f"programmer#{r + 2}", f"evaluator#{r + 2}"]
-    last_eval, sessions = None, {}
+    last_eval, sessions, lmap = None, {}, {}
     for step in order:
         role = step.split("#")[0]
         if step == "investigator#lock" and lab.target is not None:
@@ -217,7 +233,7 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
             text, used = s.run("You have not called declare_target. Decide now from your own evidence above (no new "
                                "probes needed): call declare_target once, then return the JSON.")
         else:
-            s = sessions[role] = agent.Session(backend, role, tools_for(lab, role), log,
+            s = sessions[role] = agent.Session(backend, role, tools_for(lab, role, localization), log,
                                                budget={"calls": lim["agent_calls_per_role"]}, port=port)
             extra = ""
             if role == "programmer":
@@ -228,7 +244,12 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
                          f"{lim['candidate_edits']} candidate edits ({lab.budget['candidate_edits']} used so far); after "
                          f"this round the evaluator reviews your candidates, and each later round allows up to "
                          f"{lim['edits_per_refine']} more edits. Reaching this round's cap does not end the session.")
-            ctx = brief(lab.protocol) + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
+            if role == "programmer" and localization == "map" and lab.target is not None and "map" not in lmap:
+                lmap["map"] = LZ.localization_map(lab)          # harness v7: computed once, given by default
+                s._log("orchestrator", {"action": "localisation map computed for the locked target"})
+            lm = ("\nLocalisation map of the locked target (every candidate location; none privileged): "
+                  + json.dumps(lmap["map"], default=str)) if role == "programmer" and "map" in lmap else ""
+            ctx = brief(lab.protocol) + lm + "\nSession state: " + json.dumps(state(lab), default=str) + "\nNotes from other roles: " + json.dumps(notes)[-9000:]
             text, used = s.run(ctx + "\n\nTask for you: " + PROMPTS[role] + extra)
         if not (text or "").strip():
             text = "[orchestrator digest: the role returned no final text]\n" + digest(s)
@@ -240,7 +261,7 @@ def run(backend, log_dir, port=8091, rounds=None, resume=None, protocol="G1"):
     for k, v in lab.edits.items():   # sealed final-test confirmation, once per accepted edit, never shown to agents
         if v.get("evaluation", {}).get("accepted") and "final_test" not in v:
             lab.confirm(k)
-    verdict = {"target": lab.target, "notes": notes, "usage": usage, "records": lab.records, "resumed_from": resume,
+    verdict = {"target": lab.target, "harness": {"version": "v7", "localization": localization}, "notes": notes, "usage": usage, "records": lab.records, "resumed_from": resume,
                "final_test": {k: v["final_test"] for k, v in lab.edits.items() if "final_test" in v},
                "accepted": [k for k, v in lab.edits.items() if v.get("evaluation", {}).get("accepted")],
                "edits": {k: {kk: vv for kk, vv in v.items() if kk != "tensors"} for k, v in lab.edits.items()}}
