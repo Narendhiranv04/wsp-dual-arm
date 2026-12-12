@@ -522,3 +522,14 @@ lift_pot π0.5 closed-loop control result (pre-specified diagnostic, admits noth
 **Verdict.** The held-success gain is real but comes with a nominal success drop of 0.25 (limit 0.10), a sham drop, and a general slowdown. Executed waiting during the hold is unchanged, so the gain is not produced by the waiting the dose calibration requires (+0.41). The lift_pot target therefore stays at action-level editability. Its closed-loop claim is **not supported: it fails nominal preservation**.
 
 Methodological finding: an offline drift of 0.017 on normal outputs (within 0.06) did not predict closed-loop nominal preservation for π0.5. The flow-matching action expert executes 50-step chunks, so small per-query output changes compound over a lift. A closed-loop nominal check is therefore indispensable for π0.5 edits, as the G4 acceptance already requires. Offline drift alone is not a sufficient proxy on this policy family. No smaller-scale variant is run as a re-roll. A strength sweep in closed loop (scales 0.25 and 0.5) would be a diagnostic of the gain/preservation trade-off, fixed before running if pursued.
+
+lift_pot π0.5 closed-loop strength sweep (pre-specified 2026-12-13 before running; diagnostic, admits nothing, no selection, nothing re-scored). It asks how closed-loop held gain trades against nominal preservation along the fixed composed edit. The same coefficients are exported at scales 0.25 and 0.5 (`robotwin_pi05 export`, invariance-checked) and run under the control protocol (validation scenes from RoboTwin seed 202000, left arm held 2 s, matched sham, 3 replicates). The scale-1.0 points and the unedited original are reused from the control run.
+
+Reported per scale:
+- paired held-success change;
+- sham change;
+- nominal success on the original's 20 competent scenes;
+- nominal duration ratio;
+- executed waiting.
+
+The scale-1.0 result stands as recorded whatever the sweep shows.
