@@ -104,3 +104,9 @@ Cause of the 18:41–18:58 failures: GPU memory exhaustion (47.8 of 48.9 GB in u
 - the PyTorch π0.5 server's CUDA-graph capture failed at the second policy query (`cudaErrorStreamCaptureInvalidated`).
 
 Budget rule from now on: a RoboTwin π0.5 job (~13 GB) runs only when no second LLM server shares the GPU. The RoboTwin queue now waits for the GPT-OSS session to end; Qwen and its lab may run alongside. The watchdog's exit-code parsing is fixed: a progress line on the same output line was read as the code.
+
+**π0.5 CUDA-graph capture failures under shared-GPU load (2026-12-13).** With the Qwen server (21.7 GB), one ACT agent session (5.5 GB), the π0.5 policy server (8.0 GB) and the SAPIEN client (4.8 GB), the GPU uses 40.1 of 48.9 GB. Intermittently, the policy server's `torch.compile` (max-autotune) CUDA-graph capture fails at the second query of a fresh server (step 50) with `cudaErrorStreamCaptureInvalidated`.
+
+The watchdog restarts the server, and the run resumes from the per-episode cache. A seed that fails 4 starts is recorded as non-eligible and skipped. This exclusion is an infrastructure failure, independent of the outcome. So far it has hit seed 202043 (lift_pot ×0.25) and seed 202020 (lift_pot ×0.5). Concurrent work otherwise ran for 47 min without a failure.
+
+openpi offers `pytorch_compile_mode: max-autotune-no-cudagraphs`. It is not switched during a running condition, because restarts would mix executors within one condition. If adopted for the next probes, a seed-level action-parity check (with vs without CUDA graphs) is run first and the change is recorded here.
