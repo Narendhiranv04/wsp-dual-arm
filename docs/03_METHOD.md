@@ -358,3 +358,20 @@ Result, items 4–5 on E05 (2026-12-12; validation seeds 300–349; receiver hel
 - The +0.83 giver after-release flag from the 2-seed smoke was a small-sample artefact. Over 50 seeds the pre-registered comparison gives −0.06 for the receiver and +0.03 for the giver, so amendment 1 was not needed for the verdict; both are reported.
 
 Mechanism in task space: the edit stops the giver from releasing and flinging the cube while the receiver lags. The receiver then catches up and completes the transfer at nominal pace. Nominal kinematics are unchanged.
+
+G4S result, carry_pot ACT phase 0, left arm lagging (2026-12-12): **not admitted**.
+
+| Check | Result |
+|---|---|
+| Competence | pass |
+| Dependence present (discovery pairs) | fail: signed scene waiting −0.71 [−1.06, −0.38]; 1 of 8 scenes waits |
+| Physically unnecessary (open-loop replays) | fail: left delayed 2 s from t = 0, partner on schedule, succeeds 0/8; both-delayed control 6/8 |
+| Action-level editability | not run: the dependence gate stopped compose |
+
+Closed-loop diagnostic (19 competent discovery scenes; replan executor and matched shams; 3 replicates): the partner does wait. Its executed waiting over the hold is 0.58 [0.51, 0.64], and its grasp-delay inheritance has mean 1.01 [0.66, 1.62] and median 0.64.
+
+The two dependence measures therefore disagree in sign. The counterfactual-pair response at the 1 s query grid shows the partner's planned command moving *more* when the left arm's state lags. Executed behaviour over consecutive closed-loop queries shows the partner slowing. Both are reported; the pre-registered admission measure is the pair response.
+
+Specification issue, recorded and not used to re-score: the pre-registered necessity replay delays the target arm for the rest of the episode. It therefore also desynchronises the physically coupled lift (phase 1, C3, 23/24 one-arm lift failures). It tests the coupled phase as well as the approach. The G1 physical specification (19/20) isolated the approach.
+
+A phase-isolated replay would move the target arm late in the approach while the partner keeps to schedule there, then make the partner wait at the next phase onset. Such a replay, and a closed-loop dependence measure, can only enter as a versioned protocol (G4S.1). It would be fixed before being applied to new C1 targets; on carry_pot it would be reported as a post-hoc-versioned analysis. The right-arm direction runs under G4S unchanged: its pair response is −0.79 [−1.10, −0.47], with 0 of 8 scenes waiting.
