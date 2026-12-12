@@ -185,9 +185,51 @@ def replay_parity(lerobot_dir, pairs_dir, task, split="discovery"):
             "rel_rms_max": float(rel.max()), "per_sample": rows}
 
 
+def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="29999"):
+    """Write a composed edit (compose result coefficients x cached unit edits x `scale`) into a copy of the served
+    PyTorch conversion (tensor names = the lab's names without the leading 'model.'), as <out_root>/<step>/ with the
+    served model's norm-stat assets, so openpi/XPolicyLab serve it unchanged. Then reload and check invariance: only
+    the edited tensors differ, each by exactly its delta (fp32). Writes manifest.json. Nothing trains."""
+    import hashlib
+    import torch
+    from safetensors.torch import load_file, save_file
+    c = json.load(open(compose_json))["linear_calibration"]["coefficients"]
+    z = np.load(units_npz, allow_pickle=True)
+    pn = json.loads(str(z["meta"]))["pnames"]
+    delta = {}
+    for t, ci in c.items():
+        k = pn[t][len("model."):] if pn[t].startswith("model.") else pn[t]
+        delta[k] = delta.get(k, 0) + float(scale) * float(ci) * z[t]
+    sd = load_file(os.path.join(src_pt, "model.safetensors"))
+    for k, d in delta.items():
+        if k not in sd or tuple(sd[k].shape) != d.shape:
+            raise SystemExit(f"tensor {k} missing or shape mismatch")
+        sd[k] = (sd[k].double() + torch.from_numpy(np.asarray(d, np.float64))).to(sd[k].dtype)
+    out = os.path.join(out_root, step)
+    os.makedirs(out, exist_ok=True)
+    save_file(sd, os.path.join(out, "model.safetensors"))
+    if not os.path.exists(os.path.join(out, "assets")):
+        os.symlink(os.path.abspath(assets), os.path.join(out, "assets"))
+    a, b = load_file(os.path.join(src_pt, "model.safetensors")), load_file(os.path.join(out, "model.safetensors"))
+    changed = sorted(k for k in a if not torch.equal(a[k], b[k]))
+    err = max(float((b[k].double() - a[k].double() - torch.from_numpy(np.asarray(delta[k], np.float64))).abs().max())
+              for k in delta)
+    sha = hashlib.sha256(open(os.path.join(out, "model.safetensors"), "rb").read()).hexdigest()
+    man = {"source": os.path.abspath(src_pt), "compose": os.path.abspath(compose_json), "scale": float(scale),
+           "edited": sorted(delta), "changed": changed, "invariance_ok": changed == sorted(delta) and err < 1e-5,
+           "max_delta_error": err, "sha256": sha,
+           "rel_norm": {k: float(np.linalg.norm(delta[k]) / max(float(a[k].double().norm()), 1e-12)) for k in delta}}
+    json.dump(man, open(os.path.join(out_root, "manifest.json"), "w"), indent=1)
+    return {k: man[k] for k in ("scale", "invariance_ok", "max_delta_error", "sha256")} | {"tensors": len(delta)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["forward", "parity", "inputs", "replay-parity"])
+    p.add_argument("mode", choices=["forward", "parity", "inputs", "replay-parity", "export"])
+    p.add_argument("--compose", help="export: compose result json")
+    p.add_argument("--units", help="export: cached unit-edit npz of that compose run")
+    p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--assets", help="export: the served checkpoint's assets dir (norm stats)")
     p.add_argument("--ckpt", required=True)
     p.add_argument("--pt", help="parity: PyTorch conversion dir (model.safetensors)")
     p.add_argument("--n", type=int, default=5)
@@ -197,7 +239,9 @@ def main(argv=None):
     p.add_argument("--split", default="discovery")
     p.add_argument("--xpl-root", help="inputs: RoboTwin checkout containing XPolicyLab")
     a = p.parse_args(argv)
-    if a.mode == "inputs":
+    if a.mode == "export":                # --ckpt = served PyTorch conversion dir, --out = edited checkpoint root
+        res = export_edit(a.compose, a.units, a.scale, a.ckpt, a.out, a.assets)
+    elif a.mode == "inputs":
         res = inputs(a.ckpt, a.src, a.out, a.task, a.split, xpl_root=a.xpl_root)
     elif a.mode == "replay-parity":       # --ckpt = the format-converted LeRobot checkpoint, --out = the pairs dir
         res = replay_parity(a.ckpt, a.out, a.task, a.split)

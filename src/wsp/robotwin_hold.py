@@ -106,6 +106,7 @@ def main(argv=None):
     ap.add_argument("--task-config", default="demo_clean")
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--out", required=True)
+    ap.add_argument("--no-oracle", action="store_true", help="skip the both-held oracle (edit control runs)")
     ap.add_argument("--alphas", type=float, nargs="+", help="dose mode: held runs with partner waiting alpha (no sham/oracle)")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
@@ -172,8 +173,9 @@ def main(argv=None):
                 for _ in range(a.reps):
                     h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n))
                     m = episode(E, env, args, client, a.task, s, instr, lay, replan_at=h["released"] or t0 + n)
-                    o = episode(E, env, args, client, a.task, s, instr, lay, hold=(("left", "right"), t0, n))
-                    reps.append([m["success"], h["success"], o["success"]])
+                    o = None if a.no_oracle else episode(E, env, args, client, a.task, s, instr, lay,
+                                                          hold=(("left", "right"), t0, n))
+                    reps.append([m["success"], h["success"], o and o["success"]])
                 row["replicates"] = reps
                 done += 1
             put(row)
