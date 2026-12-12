@@ -255,3 +255,14 @@ def test_ablate_random_keeps_spectrum_and_negate():
     assert np.allclose(s0, s1) and abs(np.sum(r * d)) < 0.5 * np.linalg.norm(d) ** 2
     assert np.allclose(ablate({"w": d}, "negate")["w"], -d)
     assert np.allclose(ablate({"w": d}, "scale", 1.5)["w"], 1.5 * d)
+
+
+def test_robotwin_executed_wait():
+    import numpy as np
+    from wsp.robotwin_hold import executed_wait
+    ref = np.cumsum(np.ones((20, 4)), 0)
+    held = ref.copy()
+    held[5:, 2:] = held[5, 2:]                                   # partner (cols 2-3) frozen from step 5
+    assert abs(executed_wait(held, ref, slice(2, 4), 5, 10) - 1.0) < 1e-9
+    assert abs(executed_wait(ref, ref, slice(2, 4), 5, 10)) < 1e-9
+    assert np.isnan(executed_wait(held[:3], ref, slice(2, 4), 5, 10))

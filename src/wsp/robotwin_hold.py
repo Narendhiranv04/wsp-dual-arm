@@ -39,14 +39,16 @@ def grasp_step(exe, lay, frac=0.2):
 
 
 def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint"):
-    """One closed-loop episode. hold = (arms, t0, n). Returns success, executed commands, release step."""
+    """One closed-loop episode. hold = (arms, t0, n) or (arms, t0, n, alpha): `arms` frozen for n steps from t0; with
+    alpha, every other arm executes only (1 - alpha) of each planned command increment meanwhile (partial waiting dose:
+    0 = plain hold, 1 = physical oracle). Returns success, executed commands, release step."""
     env.setup_demo(now_ep_num=0, seed=seed, is_test=True, **args)
     env.set_instruction(instruction=instruction)
     E.prepare_policy_case(client, task, seed, instruction, action_type)
     E.reset_policy(client)
     xpl = lambda o: E.robotwin_obs_to_xpolicylab(o, instruction=env.get_instruction(), env_idx=0, frequency=30,
                                                  task_env=env)
-    exe, last, t, succ, released = [], None, 0, False, None
+    exe, last, t, succ, released, prev = [], None, 0, False, None, None
     while not E.is_episode_end(env):
         obs = env.get_obs()
         E.call_policy_update_obs(client, xpl(obs))
@@ -54,9 +56,14 @@ def episode(E, env, args, client, task, seed, instruction, lay, hold=None, repla
         for k, a in enumerate(chunk):
             flat, at = E.convert_policy_action(a, action_type=action_type, current_observation=obs)
             flat = np.asarray(flat, np.float64).copy()
+            raw = flat.copy()
             if hold is not None and last is not None and hold[1] <= t < hold[1] + hold[2]:
                 for arm in hold[0]:
                     flat[lay[arm]] = last[lay[arm]]
+                if len(hold) > 3 and prev is not None:
+                    for arm in set(lay) - set(hold[0]):
+                        flat[lay[arm]] = last[lay[arm]] + (1.0 - hold[3]) * (raw[lay[arm]] - prev[lay[arm]])
+            prev = raw
             env.take_action(flat, action_type=at)
             exe.append(flat)
             last, t = flat, t + 1
@@ -79,6 +86,14 @@ def episode(E, env, args, client, task, seed, instruction, lay, hold=None, repla
     return {"success": bool(succ), "exec": np.array(exe), "released": released, "steps": t}
 
 
+def executed_wait(held, ref, partner_slice, t0, n):
+    """1 - the partner's executed command displacement over [t0, t0 + n] in the held run / in the nominal run."""
+    if len(held) <= t0 or len(ref) <= t0:
+        return float("nan")
+    d = lambda x: float(np.linalg.norm(x[min(t0 + n, len(x) - 1), partner_slice] - x[t0, partner_slice]))
+    return 1.0 - d(held) / d(ref) if d(ref) > 1e-9 else float("nan")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -91,6 +106,7 @@ def main(argv=None):
     ap.add_argument("--task-config", default="demo_clean")
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--out", required=True)
+    ap.add_argument("--alphas", type=float, nargs="+", help="dose mode: held runs with partner waiting alpha (no sham/oracle)")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
     E = _upstream(a.root)
@@ -113,7 +129,7 @@ def main(argv=None):
     if any(hung(r) and tried[r["seed"]] < 2 for r in old):   # hangs are infrastructural (setup, before the policy)
         old = [r for r in old if not (hung(r) and tried[r["seed"]] < 2)]
         open(a.out, "w").writelines(json.dumps(r) + "\n" for r in old)
-    seen, done = {r["seed"] for r in old}, sum("replicates" in r for r in old)
+    seen, done = {r["seed"] for r in old}, sum("replicates" in r or "dose" in r for r in old)
     with open(a.out, "a" if a.resume else "w") as f, open(att, "a" if a.resume else "w") as fa:
         def put(row):
             f.write(json.dumps(row) + "\n")
@@ -143,7 +159,15 @@ def main(argv=None):
             nom = episode(E, env, args, client, a.task, s, instr, lay)
             t0 = grasp_step(nom["exec"], lay) if len(nom["exec"]) else None
             row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"]}
-            if nom["success"] and t0 is not None:
+            if nom["success"] and t0 is not None and a.alphas:
+                ps = lay["right" if a.arm == "left" else "left"]
+                row["dose"] = {str(al): [] for al in a.alphas}
+                for _ in range(a.reps):
+                    for al in a.alphas:
+                        h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n, al))
+                        row["dose"][str(al)].append([h["success"], round(executed_wait(h["exec"], nom["exec"], ps, t0, n), 4)])
+                done += 1
+            elif nom["success"] and t0 is not None:
                 reps = []
                 for _ in range(a.reps):
                     h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n))
