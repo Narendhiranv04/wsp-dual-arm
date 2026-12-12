@@ -375,3 +375,24 @@ The two dependence measures therefore disagree in sign. The counterfactual-pair 
 Specification issue, recorded and not used to re-score: the pre-registered necessity replay delays the target arm for the rest of the episode. It therefore also desynchronises the physically coupled lift (phase 1, C3, 23/24 one-arm lift failures). It tests the coupled phase as well as the approach. The G1 physical specification (19/20) isolated the approach.
 
 A phase-isolated replay would move the target arm late in the approach while the partner keeps to schedule there, then make the partner wait at the next phase onset. Such a replay, and a closed-loop dependence measure, can only enter as a versioned protocol (G4S.1). It would be fixed before being applied to new C1 targets; on carry_pot it would be reported as a post-hoc-versioned analysis. The right-arm direction runs under G4S unchanged: its pair response is −0.79 [−1.10, −0.47], with 0 of 8 scenes waiting.
+
+Agent session replication 2: `aloha_qwen27_g41_v3` (Qwen3.8-27B; same G4.1 target, brief, budgets, seeds and tools as v1 and v2). **No accepted edit; 4 of 8 candidate edits were used.**
+
+Localisation differed from v1 and v2. The state-token patch share at encoder L1 `linear2`, where v1's accepted edit sits, was measured at 0.009, so the session edited decoder L0 `linear2` and the action head instead.
+
+| Candidate (offline, 12 development-validation scenes; baseline waiting −0.10) | Gain | Drift |
+|---|---|---|
+| E01 protected contrast, decoder L0 `linear2`, strength 1 | +0.054 | 0.117 |
+| E02 MEMIT, action head | +0.109 | 0.067 |
+| E03 AlphaEdit, decoder L0 `linear2`, strength 0.5 | +0.034 | 0.032 |
+| E04 protected contrast, decoder L0 `linear2`, strength 0.5 | +0.031 | 0.059 |
+
+E02 reached the gain but exceeded the 0.06 drift bound.
+
+Process failure: after round 1 the programmer took the first-round cap (4 edits) for the whole budget ("The budget is exhausted (4 candidate edits)"). In both refinement rounds it returned `report_unsuitable` instead of new edits, and 5 of its completions hit the 8,192-token output limit.
+
+Session variability so far on this admitted target:
+- Qwen3.8-27B: 1 of 3 sessions accepted (v1: EMMET on encoder L1 `linear2`, +0.110 at drift 0.016).
+- GPT-OSS-120B: 0 of 1.
+
+The failures are of three kinds: a different localisation (v3), a different operator choice (v2), and the selection step (GPT-OSS: an unevaluated E09 at +0.123 / 0.034, while the final pick had the wrong sign). Budget misreading and output truncation limited refinement in v2 and v3. These are harness and brief issues, not limits of the edit space: a no-agent composed edit and v1's single-tensor edit both pass. Any change to the brief, the budget wording or the output limit will be versioned before a further session, and earlier sessions are not re-scored.

@@ -710,6 +710,31 @@ def independence(L, task, arm, phases, seconds, n=30):
             "closed_loop_diagnostic": _closed_dependence(L, task, arm, trig, seconds, n)}
 
 
+def isolation(L, task, arm, phases, seconds, n=30):
+    """Diagnostic (not a G4S criterion): phase-isolated open-loop necessity as in the G1 physical specification.
+    Successful shams replayed with `arm` delayed `seconds` at the phase onset while the partner keeps its schedule
+    through its own grasp and then waits the same time (so a later coupled phase stays synchronized), vs both
+    delayed at the onset. Success here means the partner need not wait DURING the target phase."""
+    D, hz = L._plat(task), L._hz(task)
+    p, hold = min(int(x) for x in phases), int(float(seconds) * hz)
+    trig, other, res = "start" if p == 0 else f"stage:{p}", "right" if arm == "left" else "left", []
+    for s in L._seeds("discovery", n):
+        sham = L._sham_run(task, s)
+        t0 = L._t0(sham, trig)
+        tg = D.grasp_step(sham, other) if hasattr(D, "grasp_step") else None
+        if not sham["success"] or t0 is None or tg is None or tg < t0:
+            continue
+        lay = {a: (slice(v[0], v[1]), v[2]) for a, v in sham["layout"].items()}
+        run = lambda ex: bool(D.rollout(None, None, None, task, s, replay=ex, env=L._envr(task))["success"])
+        res.append({"seed": s, "partner_grasp_step": tg,
+                    "isolated": run(D.shifted_commands(sham["exec"], lay, arm, t0, hold, other_wait=tg)),
+                    "both": run(D.shifted_commands(sham["exec"], lay, arm, t0, hold, other_wait=t0))})
+    k, b = sum(r["isolated"] for r in res), sum(r["both"] for r in res)
+    return {"probe": "phase_isolated_necessity", "task": task, "arm": arm, "phases": phases, "delay_s": seconds,
+            "shams": len(res), "success_isolated": k, "success_both_delayed": b,
+            "isolated_ratio": LB._r(k / b) if b else None, "per_scene": res}
+
+
 def _closed_dependence(L, task, arm, trig, seconds, n):
     """Diagnostic (not an admission criterion): closed-loop dependence under the target hold (replan executor, matched
     sham, protocol replicates): the partner's executed waiting over the hold window and its next-event delay
@@ -763,7 +788,7 @@ def _verdict_suppress(c, P, files):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "events", "independence",
+    ap.add_argument("what", choices=["competence", "coordination", "dose", "response", "feasibility", "control", "compose", "events", "independence", "isolation",
                                        "verdict"])
     ap.add_argument("files", nargs="*")
     ap.add_argument("--task")
@@ -799,6 +824,8 @@ def main():
             res = competence(L, a.task, a.n or 50)
         elif a.what == "coordination":
             res = coordination(L, a.task, a.arm, a.trigger, a.seconds, n=a.n or LB.PROTOCOLS[PROTO]["admission"]["coordination_scenes"])
+        elif a.what == "isolation":
+            res = isolation(L, a.task, a.arm, a.phases, a.seconds, a.n or 30)
         elif a.what == "independence":
             res = independence(L, a.task, a.arm, a.phases, a.seconds, a.n or 30)
         elif a.what == "response":
