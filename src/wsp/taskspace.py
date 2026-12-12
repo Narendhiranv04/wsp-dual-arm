@@ -207,7 +207,29 @@ def explained_by(res):
                       (dp["nominal_drop_rate_change"] is not None and dp["nominal_drop_rate_change"] > 0.05))
     f["degraded_progress"] = dp
     f["gain_explained"] = bool(f["slowdown"]["flag"] or sa["flag"] or dp["flag"])
+    f["amendment_1"] = amended_stationary(res)
+    f["gain_explained_amendment_1"] = bool(f["slowdown"]["flag"] or dp["flag"] or f["amendment_1"]["flag"]
+                                           or any(v is not None and (v < 0.85 if k.startswith("nominal_path") else v > 0.10)
+                                                  for k, v in sa.items() if k.startswith("nominal")))
     return f
+
+
+def amended_stationary(res):
+    """Amendment 1 (2026-12-12, after a 2-seed smoke, before the full run; the pre-registered flag is still reported).
+    The held-run 'stationary after release' comparison of edited vs original held runs mixes windows: a repaired C2
+    handover keeps the giver still with the cube until receiver contact and ends at success, while a failed original
+    run is measured to the episode end. Compared instead: edited held vs the ORIGINAL matched sham (the unperturbed
+    reference) on seeds where both succeed, so both windows run from release to success; flag if either arm's
+    stationary fraction is higher by > 0.10 (paired mean)."""
+    o = {r["seed"]: r["sham"] for r in res["original"] if "sham" in r and r["sham"]["success"]}
+    e = {r["seed"]: r["held"] for r in res["edited"] if "held" in r and r["held"]["success"]}
+    out = {"n_scenes": len(set(o) & set(e))}
+    for a in AL.ARMS:
+        k = f"stationary_{a}_after_release"
+        d = [e[s][k] - o[s][k] for s in set(o) & set(e) if e[s].get(k) is not None and o[s].get(k) is not None]
+        out[f"edited_held_minus_original_sham_{a}"] = LB.boot(d)
+    out["flag"] = any((v["mean"] or 0) > 0.10 for k, v in out.items() if k.startswith("edited_held"))
+    return out
 
 
 def replan(L, task, arm, edited, horizons=(10, 25, 50, 100), stage=2, seconds=1.0, n=30, split="validation", out_path=None):
