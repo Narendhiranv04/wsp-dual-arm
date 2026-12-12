@@ -262,6 +262,13 @@ def feasibility(L, task, arm, phases, tensors=None, n_act=3, cal_scenes=None, he
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
     if heldout_skip:
         L.pairs[(task, "discovery")] = _drop_scenes(*L._build(task, "discovery", 8 + int(heldout_skip)), int(heldout_skip))
+    if reuse:
+        out = _composed(L, task, arm, phases, reuse, scales)
+        keep = ("scene_wait_gain", "normal_drift_rms", "protected_ratio", "target_ratio", "target_wait_edited")
+        return {"probe": "compose", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "reused": reuse,
+                "heldout_scenes": sorted({int(m["seed"]) for m in L._split("discovery")[0]}),
+                "strength_sweep": {"composed": {str(k): {x: m["offline_heldout_discovery"].get(x) for x in keep}
+                                                for k, _, m in out}}}
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
@@ -498,7 +505,7 @@ def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
 
 
 def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0, scales=(0.5, 0.75, 1.0, 1.25, 1.5),
-            eps=0.1, drift_max=0.06, protected_tol=0.2):
+            eps=0.1, drift_max=0.06, protected_tol=0.2, reuse=None):
     """Response-based multi-layer allocation and composition (G4; forward passes and closed-form solves only).
     1. Per tensor, the minimal-norm protected-null edit for a 100% requested target change toward waiting (unit edit).
     2. Its linear action-space response on CALIBRATION scenes by central differences: per-scene waiting gain g_t,
@@ -507,11 +514,20 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
     3. Coefficients c maximising g.c subject to c'(D'D/N/drift_max^2 + P'P/(tol*|P0|)^2)c <= 1 (closed form; the sum
        bounds drift and protected change jointly): c* = Q^-1 g / sqrt(g'Q^-1 g), predicted gain sqrt(g'Q^-1 g).
     4. The ACTUAL nonlinear response of the composed edit at `scales` x c*, scored on held-out discovery scenes
-       (strength_sweep, usable by the G4 verdict with a second run on fresh scenes)."""
+       (strength_sweep, usable by the G4 verdict with a second run on fresh scenes).
+    `reuse` = a first run's result file: its fixed coefficients and cached unit edits are only re-scored (fresh-scene
+    replication without refitting; the calibration responses are deterministic)."""
     if cal_scenes:
         L.pairs[(task, "calibration")] = L._build(task, "calibration", int(cal_scenes))
     if heldout_skip:
         L.pairs[(task, "discovery")] = _drop_scenes(*L._build(task, "discovery", 8 + int(heldout_skip)), int(heldout_skip))
+    if reuse:
+        out = _composed(L, task, arm, phases, reuse, scales)
+        keep = ("scene_wait_gain", "normal_drift_rms", "protected_ratio", "target_ratio", "target_wait_edited")
+        return {"probe": "compose", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "reused": reuse,
+                "heldout_scenes": sorted({int(m["seed"]) for m in L._split("discovery")[0]}),
+                "strength_sweep": {"composed": {str(k): {x: m["offline_heldout_discovery"].get(x) for x in keep}
+                                                for k, _, m in out}}}
     for sp in ("discovery", "calibration"):
         _pairs(L, task, sp)
     _lock(L, task, arm, phases)
@@ -686,6 +702,7 @@ def main():
     ap.add_argument("--cal-scenes", type=int, help="feasibility: calibration scenes (default: G3 scenes)")
     ap.add_argument("--heldout-skip", type=int, default=0, help="feasibility replication on fresh held-out scenes")
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
+    ap.add_argument("--reuse", help="compose: re-score a first run's fixed edit (e.g. on fresh scenes)")
     ap.add_argument("--edited", help="events: a saved edited checkpoint dir (edit = its parameter differences)")
     ap.add_argument("--ablate", choices=["negate", "random", "scale"], help="events: ablation control of the edit")
     ap.add_argument("--ablate-seed", type=float, default=0, help="random: rng seed; scale: the factor")
@@ -717,7 +734,7 @@ def main():
                        composed=a.composed)
         elif a.what == "compose":
             res = compose(L, a.task, a.arm, a.phases, a.tensors, a.cal_scenes, a.heldout_skip,
-                          tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)))
+                          tuple(a.strengths or (0.5, 0.75, 1.0, 1.25, 1.5)), reuse=a.reuse)
         elif a.what == "events":
             res = events(L, a.task, a.arm, a.phases, a.composed, a.strength, a.seconds, a.n or 30, a.split, a.edited,
                          (a.ablate, a.ablate_seed) if a.ablate else None)
