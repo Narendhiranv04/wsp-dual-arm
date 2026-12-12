@@ -69,5 +69,7 @@ robotwin:   # RoboTwin 2.0 (SAPIEN, aloha_agilex, joint control); native closed 
       2: {name: both_grasped_before_lift, categories: [C3], attributes: [temporal_synchrony, load_sharing, physical_coupling], status: declared}
       3: {name: lift, categories: [C3], attributes: [load_sharing, physical_coupling], status: declared}
     policies: {pi05: RoboTwin2.0_pi05_aloha_lerobot_from_3dc3b798668f}
+    g3_admitted:   # protocol G4 (2026-12-12): left lag at the both-grasped stage, C3 strengthen (partner waits); required_gain provisional (0.10) until a RoboTwin partial-waiting dose-response
+      pi05: [{arm: left, phases: [2], category: C3, objective: strengthen, protocol: G4, hold_s: 2.0, evidence: "docs/03_METHOD.md (lift_pot pi0.5 admission: coordination probe 20 scenes/arm; composed edit on held-out 1-8 and fresh 9-16)"}]
     served: "RoboTwin2.0_pi05_aloha@3dc3b798668feb99ac61cc9086d84cbcc3d79186 (cotrain, step 29999; config pi05_base_aloha_full_sim_* inferred, see src/wsp/robotwin_pi05.py), served unchanged by openpi; the lab replays its format conversion (openpi PyTorch conversion -> LeRobot layout) on inputs made by openpi's own transforms; edits transfer by tensor name to the served PyTorch conversion"
     admission: {pi05: "50/50 (demo_clean, seeds 100000-100049, upstream expert check); coordination probe in docs/03"}
