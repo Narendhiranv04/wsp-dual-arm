@@ -68,12 +68,13 @@ def ground_truth(env, reward):
 
 
 def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, replay=None, max_steps=STEPS, video=None,
-            replan_on_release=False, replan_at=None, **_):
+            replan_on_release=False, replan_at=None, trace=None, **_):
     """hold = (arm, t0, n_steps[, alpha]); t0 is a step or "stage:k"; alpha: the partner's partial waiting during the
     hold (it executes (1 - alpha) of each planned increment, as in duobench.rollout). replay = executed commands [T, 14] (no policy).
     replan_on_release: query the policy afresh when a hold ends and execute that chunk from its first step (default
     False = fixed clock: the chunk index keeps running during the hold, so the held arm's command jumps at release).
-    replan_at: one extra query at that step (the matched sham for a replanned held run: same query schedule)."""
+    replan_at: one extra query at that step (the matched sham for a replanned held run: same query schedule).
+    trace: optional callable(env) recorded before every step and at the end (task-space metrics, wsp.taskspace)."""
     from . import policy as P
     own = env is None
     env = env or make_env(task)
@@ -110,6 +111,8 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
                 ex[r] = last[r] + (1.0 - float(hold[3])) * (raw[r] - prev[r])
         prev = raw
         rec["gt"].append(ground_truth(env, reward))
+        if trace is not None:
+            rec.setdefault("trace", []).append(trace(env))
         if video is not None:
             rec.setdefault("frames", []).append(np.asarray(obs["pixels"]["top"])[::2, ::2].copy())
         obs, reward, term, trunc, _ = env.step(ex.astype(np.float32))
@@ -119,6 +122,8 @@ def rollout(pol, pre, post, task, seed, horizon=HORIZON, hold=None, env=None, re
         if term or trunc:
             break
     rec["gt"].append(ground_truth(env, reward))
+    if trace is not None:
+        rec.setdefault("trace", []).append(trace(env))
     if own:
         env.close()
     if video is not None and rec.get("frames"):
