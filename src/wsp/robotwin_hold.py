@@ -33,6 +33,9 @@ def _upstream(root):
     return E
 
 
+MAX_TRIES = 4   # starts of one seed before it is skipped (each restart resumes from its cached episodes)
+
+
 def layout(ld, rd):
     """Slices of the flat joint action: left joints + gripper, right joints + gripper."""
     return {"left": slice(0, ld + 1), "right": slice(ld + 1, ld + rd + 2)}
@@ -142,20 +145,37 @@ def main(argv=None):
     n, done, seed = a.hold_steps, 0, a.seed_start
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     old = [json.loads(x) for x in open(a.out)] if a.resume and os.path.exists(a.out) else []
-    att = a.out + ".attempts"   # seeds started; one without a row hung the client: retried once, then skipped
+    att = a.out + ".attempts"   # seeds started; one without a row hung the client: retried, then skipped
+    part = a.out + ".partial"   # finished episodes of unfinished seeds: a restart resumes inside the seed
+    cache = {}
+    if a.resume and os.path.exists(part):
+        for x in open(part):
+            try:
+                e = json.loads(x)
+            except ValueError:   # a line cut by the kill
+                continue
+            cache[(e["seed"], e["key"])] = {**e["res"], "exec": np.asarray(e["res"]["exec"], float)}
     tried = Counter(int(x) for x in open(att)) if a.resume and os.path.exists(att) else Counter()
     hung = lambda r: r.get("note", "").startswith("client hung")
-    if any(hung(r) and tried[r["seed"]] < 2 for r in old):   # hangs are infrastructural (setup, before the policy)
-        old = [r for r in old if not (hung(r) and tried[r["seed"]] < 2)]
+    if any(hung(r) and tried[r["seed"]] < MAX_TRIES for r in old):   # hangs are infrastructural (render readback)
+        old = [r for r in old if not (hung(r) and tried[r["seed"]] < MAX_TRIES)]
         open(a.out, "w").writelines(json.dumps(r) + "\n" for r in old)
     seen, done = {r["seed"] for r in old}, sum("replicates" in r or "dose" in r for r in old)
-    with open(a.out, "a" if a.resume else "w") as f, open(att, "a" if a.resume else "w") as fa:
+    with open(a.out, "a" if a.resume else "w") as f, open(att, "a" if a.resume else "w") as fa, \
+            open(part, "a" if a.resume else "w") as fp:
         def put(row):
             f.write(json.dumps(row) + "\n")
             f.flush()
             print(json.dumps(row), flush=True)
-        for s in sorted(k for k, c in tried.items() if c >= 2 and k not in seen):
-            put({"seed": s, "eligible": False, "note": "client hung on this seed twice (watchdog restarts); skipped"})
+        def ep(s, key, *x, **kw):          # one episode, cached per (seed, key) so a hang loses only that episode
+            if (s, key) not in cache:
+                r = episode(E, env, args, client, a.task, s, *x, **kw)
+                fp.write(json.dumps({"seed": s, "key": key, "res": {**r, "exec": np.round(r["exec"], 6).tolist()}}) + "\n")
+                fp.flush()
+                cache[(s, key)] = r
+            return cache[(s, key)]
+        for s in sorted(k for k, c in tried.items() if c >= MAX_TRIES and k not in seen):
+            put({"seed": s, "eligible": False, "note": f"client hung on this seed {MAX_TRIES} times (watchdog restarts); skipped"})
             seen.add(s)
         while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
             s, seed = seed, seed + 1
@@ -175,24 +195,23 @@ def main(argv=None):
                 put({"seed": s, "eligible": False})
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
-            nom = episode(E, env, args, client, a.task, s, instr, lay)
+            nom = ep(s, "nom", instr, lay)
             t0 = grasp_step(nom["exec"], lay, which=a.trigger) if len(nom["exec"]) else None
             row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"], "trigger": a.trigger}
             if nom["success"] and t0 is not None and a.alphas:
                 ps = lay["right" if a.arm == "left" else "left"]
                 row["dose"] = {str(al): [] for al in a.alphas}
-                for _ in range(a.reps):
+                for k in range(a.reps):
                     for al in a.alphas:
-                        h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n, al))
+                        h = ep(s, f"dose{k}_{al}", instr, lay, hold=((a.arm,), t0, n, al))
                         row["dose"][str(al)].append([h["success"], round(executed_wait(h["exec"], nom["exec"], ps, t0, n), 4)])
                 done += 1
             elif nom["success"] and t0 is not None:
                 reps = []
-                for _ in range(a.reps):
-                    h = episode(E, env, args, client, a.task, s, instr, lay, hold=((a.arm,), t0, n))
-                    m = episode(E, env, args, client, a.task, s, instr, lay, replan_at=h["released"] or t0 + n)
-                    o = None if a.no_oracle else episode(E, env, args, client, a.task, s, instr, lay,
-                                                          hold=(("left", "right"), t0, n))
+                for k in range(a.reps):
+                    h = ep(s, f"held{k}", instr, lay, hold=((a.arm,), t0, n))
+                    m = ep(s, f"sham{k}", instr, lay, replan_at=h["released"] or t0 + n)
+                    o = None if a.no_oracle else ep(s, f"oracle{k}", instr, lay, hold=(("left", "right"), t0, n))
                     reps.append([m["success"], h["success"], o and o["success"]])
                 row["replicates"] = reps
                 done += 1
