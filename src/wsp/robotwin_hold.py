@@ -87,10 +87,13 @@ def episode(E, env, args, client, task, seed, instruction, lay, hold=None, repla
 
 
 def executed_wait(held, ref, partner_slice, t0, n):
-    """1 - the partner's executed command displacement over [t0, t0 + n] in the held run / in the nominal run."""
-    if len(held) <= t0 or len(ref) <= t0:
+    """1 - the partner's executed command displacement over [t0, t0 + m] in the held run / in the nominal run, with
+    m = min(n, steps both runs have after t0): the same window in both (a successful nominal lift_pot run ends ~20
+    steps after the grasp, so a fixed n-step window would compare 20 nominal steps with 60 held ones)."""
+    m = min(n, len(held) - 1 - t0, len(ref) - 1 - t0)
+    if m < 1:
         return float("nan")
-    d = lambda x: float(np.linalg.norm(x[min(t0 + n, len(x) - 1), partner_slice] - x[t0, partner_slice]))
+    d = lambda x: float(np.linalg.norm(x[t0 + m, partner_slice] - x[t0, partner_slice]))
     return 1.0 - d(held) / d(ref) if d(ref) > 1e-9 else float("nan")
 
 

@@ -266,3 +266,5 @@ def test_robotwin_executed_wait():
     assert abs(executed_wait(held, ref, slice(2, 4), 5, 10) - 1.0) < 1e-9
     assert abs(executed_wait(ref, ref, slice(2, 4), 5, 10)) < 1e-9
     assert np.isnan(executed_wait(held[:3], ref, slice(2, 4), 5, 10))
+    long = np.cumsum(np.ones((80, 4)), 0)                          # nominal ends at step 19; held run is longer
+    assert abs(executed_wait(long, ref, slice(2, 4), 5, 60)) < 1e-9    # same 14-step window in both: no false motion
