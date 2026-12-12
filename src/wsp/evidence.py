@@ -94,7 +94,7 @@ def verify(out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", help="package name (required unless --verify)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--session")
     ap.add_argument("--checkpoint")
@@ -106,6 +106,8 @@ def main():
         bad = verify(a.out)
         print(json.dumps({"ok": not bad, "bad": bad}))
         raise SystemExit(1 if bad else 0)
+    if not a.name:
+        ap.error("--name is required to pack")
     m = pack(a.name, a.out, a.session, a.checkpoint, a.extra, a.videos)
     print(json.dumps({"files": len(m["files"]), "bytes": sum(f["bytes"] for f in m["files"]), "missing": m["missing"]}))
 
