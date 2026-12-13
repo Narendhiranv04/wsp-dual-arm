@@ -25,7 +25,10 @@ def test_tensor_scores_and_pick_ignore_trivial_rows():
     sc = LZ.tensor_scores(m)
     assert sc[0][0] == t2 and sc[1][1] == 0.2
     p = LZ.pick(m, [_row(t2, "emmet", 0.05), _row(t2, "memit", 0.2), _row(t1, "emmet", 0.9)])
-    assert p["tensor"] == t2 and p["selected"]["operator"] == "memit"
+    assert p["tensor"] == t2 and p["selected"]["operator"] == "memit" and p["selection"] == "screen_pass"
+    p = LZ.pick(m, [_row(t2, "emmet", 0.05), _row(t2, "memit", 0.09, drift=0.2), _row(t2, "alphaedit", 0.06)])
+    assert p["selection"] == "largest_constrained_gain" and p["selected"]["operator"] == "alphaedit"
+    assert LZ.best_pass([_row(t1, "emmet", 0.12), _row(t2, "memit", 0.3), _row(t2, "x", 0.5, drift=0.2)])["operator"] == "memit"
 
 
 def test_role_tools_arms():

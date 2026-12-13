@@ -763,3 +763,22 @@ These counts are descriptive. Two more sessions per agent arm remain, plus the d
 **Finding (carry_pot ACT, phase 0).** Every edit strong enough to move dependence also breaks the policy's nominal competence: closed-loop competent scenes fall to 0–5. A closed-loop reference measured on so few scenes cannot validate any surrogate, however cheap it is to compute.
 
 **Next.** Suppression (G4S.1/G4S.1b) moves to targets whose edits keep competence. The π0.5 C1 tasks pick_dual_bottles and place_dual_shoes are in the coordination-probe queue. No further carry_pot surrogate variants will be tried, to avoid searching over measures on one task.
+
+**Deterministic location-vs-operator grid, result** (transfer_cube, phase 2, C2, left; 17 compatible tensors × 5 operators × 3 strengths × 2 k = 510 fits on calibration pairs, scored on held-out discovery pairs; 108 fits produced no weight change and count as 0).
+
+| Measure | Value |
+|---|---|
+| eta² location | 0.30 |
+| eta² operator | 0.33 |
+| eta² interaction | 0.36 |
+| Screen passes | 9 of 510 |
+
+Screen passes are in 3 tensors (action head 3, decoder L0 linear1 4, decoder L0 cross-attention value 2) and 2 operators (rank_one 8, EMMET 1).
+
+- **Pre-registered test.** "Localisation matters more than operator selection" is **not supported**. eta²(location) is not above eta²(operator), and the passes concentrate in fewer operators than tensors. Location and operator matter jointly; the interaction is the largest share.
+- **No pass where the agents edited.** No fit passes the screen in encoder L0–L3. The best there is EMMET at encoder L1 linear2, at 0.098. The accepted E05 used that tensor and operator with agent-chosen parameters (0.110), and E09 combined four tensors.
+- **The map's tensor ranking does not predict editability.** Its strongest rows are encoder L0/L1 state tokens at the layer level (selectivity 0.049 and 0.036). Its tensor-level selectivities are all ≤ 0.007, and its top tensor (encoder L2 linear2) has no passing fit.
+
+**Pick-rule correction** (before any validation use). The pre-registered rule is "the top tensor's screen-passing fit with the largest discovery gain, else the largest *constrained* gain". The code took the largest unconstrained gain instead, a fit with drift 0.098. The code now applies the rule as registered.
+
+**Added arm** (registered now, before any validation use). The exhaustive-search arm takes the screen-passing fit with the largest discovery gain over the whole grid. Each arm is refitted and evaluated exactly once under the G4.1 evaluator on development validation (`python -m wsp.localize evaluate`): offline first, then closed loop if the offline criteria pass. Neither result can be re-rolled.

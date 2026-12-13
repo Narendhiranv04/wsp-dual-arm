@@ -153,14 +153,42 @@ def pick(m, rows):
         return None
     top = sc[0][0]
     cand = [r for r in rows if r["tensor"] == top and "error" not in r]
-    gain = lambda r: (r["discovery"].get("scene_wait_gain") or {}).get("mean") or -9
     pas = [r for r in cand if r["screen_pass"]]
-    return {"tensor": top, "scores": sc[:5], "selected": max(pas or cand, key=gain, default=None)}
+    con = [r for r in cand if _constrained(r["discovery"])]
+    return {"tensor": top, "scores": sc[:5], "selected": max(pas or con, key=_gain, default=None),
+            "selection": "screen_pass" if pas else "largest_constrained_gain" if con else "none"}
+
+
+def best_pass(rows):
+    """Exhaustive-search arm (added 2026-12-13 before any validation use): the screen-passing fit with the largest
+    discovery gain over the whole grid."""
+    return max((r for r in rows if r.get("screen_pass")), key=_gain, default=None)
+
+
+def _gain(r):
+    return (r["discovery"].get("scene_wait_gain") or {}).get("mean") or -9
+
+
+def _constrained(d, drift_max=0.06):
+    return (d.get("normal_drift_rms") is not None and d["normal_drift_rms"] <= drift_max
+            and (d.get("protected_ratio") is None or 0.80 <= d["protected_ratio"] <= 1.25))
+
+
+def evaluate_once(lab, row, closed_loop=True):
+    """Refit one grid fit (same operator, tensor, strength, k; calibration pairs) and evaluate it ONCE under the
+    protocol's evaluator on development validation (offline, then closed loop if the offline criteria pass)."""
+    r = lab.edit(row["operator"], row["tensor"], strength=row["strength"], k=row["k"])
+    if "error" in r:
+        return r
+    out = lab.evaluate(r["edit_id"], closed_loop=False)
+    if closed_loop and out.get("offline_accept"):
+        out = lab.evaluate(r["edit_id"], closed_loop=True)
+    return {"fit": {k: row[k] for k in ("tensor", "operator", "strength", "k")}, **out}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["map", "grid"])
+    ap.add_argument("what", choices=["map", "grid", "evaluate"])
     ap.add_argument("--task", default="aloha_transfer_cube")
     ap.add_argument("--phases", type=int, nargs="+", default=[2])
     ap.add_argument("--category", default="C2")
@@ -170,6 +198,7 @@ def main():
     ap.add_argument("--operators", nargs="+", default=["emmet", "alphaedit", "memit", "protected_contrast", "rank_one"])
     ap.add_argument("--strengths", type=float, nargs="+", default=[0.5, 1.0, 2.0])
     ap.add_argument("--ks", type=int, nargs="+", default=[3, 8])
+    ap.add_argument("--grid", help="evaluate: the grid result (its rows file is read alongside)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
@@ -178,6 +207,14 @@ def main():
     r = lab.declare_target(a.task, a.phases, a.category, a.objective, a.arm, rationale="deterministic arm (no agent)")
     if "error" in r:
         raise SystemExit(json.dumps(r))
+    if a.what == "evaluate":                      # deterministic pick and exhaustive-search arm, once each
+        g = json.load(open(a.grid))
+        rows = json.load(open(a.grid + ".rows.json"))["rows"]
+        sel = {"deterministic_pick": (pick(g["map"], rows) or {}).get("selected"), "exhaustive_best_pass": best_pass(rows)}
+        res = {k: (evaluate_once(lab, r) if r else None) for k, r in sel.items()}
+        json.dump(res, open(a.out, "w"), indent=1, default=str)
+        print(json.dumps(res, default=str)[:3000])
+        return
     m = localization_map(lab)
     res = {"target": lab.target and {k: lab.target[k] for k in ("task", "phases", "category", "objective", "arm")},
            "map": m, "tensor_scores": tensor_scores(m)}
