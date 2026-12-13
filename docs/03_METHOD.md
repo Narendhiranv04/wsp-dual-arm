@@ -957,3 +957,19 @@ The post-hoc waiting above found the candidate. Stage 1 confirms it on fresh sce
 An arm passing 1–3 goes to stage 2. Both arms are reported whatever the outcome.
 
 **Queue.** Stage 1 runs after the place_dual_shoes "any" probes and before the "both"-trigger probes, handover_block and dump_bin_bigbin, following the owner's priorities: first accepted π0.5 edit, and suppression, ahead of expansion. One RoboTwin client at a time.
+
+**v7 localisation series, result after 3 + 3 sessions.** No-map-3 ended with 0 accepted: 6 candidates, 2 refused as empty, 4 evaluated, all failing the target test.
+
+| Arm | Sessions with an accepted edit |
+|---|---|
+| map | 1/3 (E09) |
+| no-map | 0/3 |
+
+The arms cannot be told apart (Fisher exact p = 1.0).
+
+**Extension (pre-registered 2026-12-13, before any further session).**
+- **Sessions:** four more v7 sessions with identical harness, brief, budgets, target and seeds, alternating map-4, no-map-4, map-5, no-map-5. That makes 5 per arm.
+- **Stopping:** fixed at 5 per arm whatever the outcome. No interim look changes the plan.
+- **Primary outcome:** sessions with an accepted edit per arm, two-sided Fisher exact test.
+- **Secondary outcome (descriptive):** each session's best offline constrained gain, i.e. the scene waiting gain of the best candidate within the drift limit.
+- **Power, stated in advance:** even 5 vs 5 can only detect a large difference. A null result is reported as inconclusive, not as "no effect".
