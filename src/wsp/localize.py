@@ -188,7 +188,7 @@ def evaluate_once(lab, row, closed_loop=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["map", "grid", "evaluate"])
+    ap.add_argument("what", choices=["map", "grid", "evaluate", "confirm"])
     ap.add_argument("--task", default="aloha_transfer_cube")
     ap.add_argument("--phases", type=int, nargs="+", default=[2])
     ap.add_argument("--category", default="C2")
@@ -212,6 +212,17 @@ def main():
         rows = json.load(open(a.grid + ".rows.json"))["rows"]
         sel = {"deterministic_pick": (pick(g["map"], rows) or {}).get("selected"), "exhaustive_best_pass": best_pass(rows)}
         res = {k: (evaluate_once(lab, r) if r else None) for k, r in sel.items()}
+        json.dump(res, open(a.out, "w"), indent=1, default=str)
+        print(json.dumps(res, default=str)[:3000])
+        return
+    if a.what == "confirm":                       # sealed final test, once, for arms accepted on validation
+        ev = json.load(open(a.grid))              # --grid: the arms.json written by `evaluate`
+        res = {}
+        for k, v in ev.items():
+            if v and (v.get("closed_loop") or {}).get("accept"):
+                f = v["fit"]
+                r = lab.edit(f["operator"], f["tensor"], strength=f["strength"], k=f["k"])
+                res[k] = {"fit": f, "edit_id": r.get("edit_id"), "final_test": lab.confirm(r["edit_id"])}
         json.dump(res, open(a.out, "w"), indent=1, default=str)
         print(json.dumps(res, default=str)[:3000])
         return

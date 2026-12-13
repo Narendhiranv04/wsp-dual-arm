@@ -782,3 +782,18 @@ Screen passes are in 3 tensors (action head 3, decoder L0 linear1 4, decoder L0 
 **Pick-rule correction** (before any validation use). The pre-registered rule is "the top tensor's screen-passing fit with the largest discovery gain, else the largest *constrained* gain". The code took the largest unconstrained gain instead, a fit with drift 0.098. The code now applies the rule as registered.
 
 **Added arm** (registered now, before any validation use). The exhaustive-search arm takes the screen-passing fit with the largest discovery gain over the whole grid. Each arm is refitted and evaluated exactly once under the G4.1 evaluator on development validation (`python -m wsp.localize evaluate`): offline first, then closed loop if the offline criteria pass. Neither result can be re-rolled.
+
+**One-shot validation of the no-agent arms** (G4.1 evaluator, development validation):
+
+| Arm | Fit | Offline gain | Drift | Closed loop | Verdict |
+|---|---|---|---|---|---|
+| deterministic pick (map's top tensor) | enc L2 linear2, rank_one, s = 2 | 0.094 [0.079, 0.108] | 0.006 | not run | **rejected offline** (target ratio 0.79) |
+| exhaustive search (best grid pass) | dec L0 cross-attention value, rank_one, s = 2 | 0.194 [0.164, 0.227] | 0.036 | held success +0.50 [0.14, 0.79]; nominal 13 → 12; time ratio 1.00; untargeted −0.18 | **accepted** |
+
+The sealed final test (16 seeds, once) is running.
+
+**Interpretation so far.**
+- A single closed-form rank-one edit at a location no agent chose passes development acceptance with the largest validation gain observed on this target. The search behind it used only calibration and discovery pairs, with no agent.
+- The localisation map's tensor ranking chose a location that fails.
+- What decided the outcome was the editability response (the grid), not patch share. The useful localisation signal is the joint location × operator response, measured offline.
+- Agent results for comparison: v1 E05 (encoder L1 linear2, EMMET) and v7 map-1 E09 (4-tensor allocation).
