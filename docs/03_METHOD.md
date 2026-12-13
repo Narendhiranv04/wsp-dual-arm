@@ -900,3 +900,36 @@ Observed (diagnostic, admits nothing):
 - **The "both" trigger runs next** (both grippers closed, the handover moment), after the "any" probes on pick_dual_bottles and place_dual_shoes.
 - **Status of handover_mic as a candidate.** It stays a C2 candidate only if the "both" trigger shows dependence.
 - **Note on an earlier status report.** It read the right-arm rows by replicate rather than by condition. That gave a provisional "held 0.96 vs sham 1.0". The table above is the correct aggregation: replicates are [sham, held, oracle] per repeat.
+
+**v7 localisation sessions 4–6** (Qwen3.8-27B; G4.1; transfer_cube; every session locked the same target: C2 strengthen, left arm, phase 2, protected phases 1 and 3). **None accepted an edit.**
+
+| Session | Arm | Candidates | Evaluated offline | Best offline | Outcome |
+|---|---|---|---|---|---|
+| map-2 | map | 10 | E01–E04, E07, E10 | E03 AlphaEdit, enc L2 linear2: gain +0.08, but target ratio 0.69 and drift 0.102 | all fail target and drift |
+| no-map-2 | nopatch | 4 (+1 refused, empty) | all 4 | E04 response allocation over action head and dec L0: gain +0.04, drift 0.014, target ratio 0.96 | all fail target |
+| map-3 | map | 4 | all 4 | E01 AlphaEdit, action head: gain +0.10, but target ratio 0.43 and drift 0.106 | all fail target |
+
+- **Unevaluated candidates.** In map-2, two low-drift multi-tensor response allocations (E05, E06: drift ≤ 0.007, gain +0.05/+0.06) were built but never evaluated before the session ended.
+- **Running tally (accepted sessions / sessions).** map 1/3, no-map 0/2 (no-map-3 running), patch reference 1/7.
+- **Interim reading.** The difference between arms is not significant at these counts, and the map arm does not reliably reproduce E09. This is consistent with the grid result, where location and operator each explain about a third of the variance.
+
+**π0.5 post-hoc partner waiting from the coordination probes** (trigger "any"). The probe's registered output is success. Its cached episode trajectories also give the partner's joint-space executed waiting, the same `executed_wait` the probe and G4S.1b define: held and sham runs against the seed's nominal run, window min(60, steps available) after t0, mean over 3 replicates, bootstrap CI over seeds. Scratch analysis; nothing was re-run.
+
+| Task | Held arm | Seeds | Partner wait, held | Partner wait, sham | Held − sham | Success, held / sham |
+|---|---|---|---|---|---|---|
+| handover_mic | left | 17 | −0.20 | −0.38 | +0.18 [0.04, 0.34] | 1.00 / 1.00 |
+| handover_mic | right | 20 | +0.15 | +0.01 | +0.14 [0.07, 0.22] | 0.98 / 0.98 |
+| pick_dual_bottles | left | 20 | +0.25 | −0.03 | **+0.28 [0.18, 0.38]** | 0.98 / 1.00 |
+| pick_dual_bottles | right | 20 | +0.23 | +0.02 | **+0.21 [0.15, 0.27]** | 0.97 / 0.98 |
+
+- **pick_dual_bottles.** Each arm picks its own bottle, so the sub-tasks are independent. When either arm is held, the partner slows down by a fifth to a quarter, yet the held arm's task success is unchanged. Both arms clear G4S's dependence_min of 0.10 with CI > 0. This is the first π0.5 C1 (suppress) candidate.
+- **Caveats.**
+  - The analysis is post hoc.
+  - Physical necessity has not been tested on RoboTwin: there is no partner-on-schedule replay yet. Unchanged held success suggests, but does not show, that the waiting is unnecessary.
+- **handover_mic.** It also shows partner slowing, but a handover is a C2 event, so this probe does not make it a suppression target.
+- **Next for pick_dual_bottles.** It needs a pre-registered suppression protocol (the G4S.2 candidate above) with:
+  - a RoboTwin necessity replay;
+  - a closed-loop finite-difference fit;
+  - the G4S preservation, budget, held-out and invariance requirements.
+  
+  These must be registered before any further pick_dual_bottles measurement.
