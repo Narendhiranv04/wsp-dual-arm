@@ -956,7 +956,7 @@ The post-hoc waiting above found the candidate. Stage 1 confirms it on fresh sce
 
 An arm passing 1–3 goes to stage 2. Both arms are reported whatever the outcome.
 
-**Queue.** Stage 1 runs after the place_dual_shoes "any" probes and before the "both"-trigger probes, handover_block and dump_bin_bigbin, following the owner's priorities: first accepted π0.5 edit, and suppression, ahead of expansion. One RoboTwin client at a time.
+**Queue.** Stage 1 runs after the place_dual_shoes left-arm "any" probe (moved ahead of its right-arm probe on 2026-12-13, before any stage-1 data) and before the "both"-trigger probes, handover_block and dump_bin_bigbin, following the owner's priorities: first accepted π0.5 edit, and suppression, ahead of expansion. One RoboTwin client at a time.
 
 **v7 localisation series, result after 3 + 3 sessions.** No-map-3 ended with 0 accepted: 6 candidates, 2 refused as empty, 4 evaluated, all failing the target test.
 
