@@ -683,3 +683,15 @@ A single random draw cannot bound the null. Three more draws (seeds 1–3) for E
 The gain is not explained by slowdown, a stationary arm or degraded progress, under either rule. That makes it smaller than E05's (+0.45) on the same seeds.
 
 **Random draw seed 1:** drops 24 → 18, paired −0.15 [−0.33, 0.03]. That is consistent with seed 0 (−0.16), so the non-specific share of E09's drop reduction is estimated at about half. Seeds 2–3 are still running.
+
+**Random-direction null spread** (same-spectrum random edits, validation n = 50; paired change in held-run box drops):
+
+| Edit | seed 0 | seed 1 | seed 2 | seed 3 | Random mean | The edit itself |
+|---|---|---|---|---|---|---|
+| E05 (1 tensor) | +0.09 | +0.02 | +0.02 | +0.02 | +0.04 | −0.48 [−0.64, −0.32] |
+| E09 (4 tensors) | −0.16 | −0.15 | 0.00 | −0.05 | −0.09 | −0.33 [−0.49, −0.18] |
+
+- **Both edits are direction-specific.** Each lies far outside its random spread.
+- **E05:** random perturbations of its tensor never repair the failure.
+- **E09:** random perturbations of its four tensors (action head included) sometimes reduce drops, by about a quarter of E09's effect on average.
+- **Overall:** the single-tensor E05 is both larger and cleaner. This favours precise localisation over spreading an edit across layers, and it is input to the location-vs-operator analysis, not a conclusion from it.
