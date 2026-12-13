@@ -797,3 +797,21 @@ The sealed final test (16 seeds, once) is running.
 - The localisation map's tensor ranking chose a location that fails.
 - What decided the outcome was the editability response (the grid), not patch share. The useful localisation signal is the joint location × operator response, measured offline.
 - Agent results for comparison: v1 E05 (encoder L1 linear2, EMMET) and v7 map-1 E09 (4-tensor allocation).
+
+**Exhaustive-search arm, sealed final test, and a procedural error.**
+
+The first final-test run (`localize confirm`) refitted the edit instead of loading the validated checkpoint. The refit is not bit-reproducible. The refitted delta has norm 6.98 against 6.96 for the validated one, cosine 0.999 (about 4.6% relative difference), on the same tensor and rows. The cause is most likely GPU numerical nondeterminism in the calibration pass.
+
+That run therefore tested a near-copy, not the exact validated artifact:
+
+| Measure | Refit near-copy |
+|---|---|
+| Held success change (9 pairs) | +0.44 [0.11, 0.78] |
+| Nominal | 9 → 9 |
+| Time ratio | 0.99 |
+| Untargeted | +0.13 |
+| Accepted | yes |
+
+`localize confirm` now loads the exact validated checkpoint (parameter differences against the original, no refit), and the sealed test is being run once on that artifact. Both results will be reported. The validated-artifact result is the primary one, and the near-copy run is disclosed as above.
+
+The agents' path was not affected: the orchestrator confirms the same in-memory edit it evaluated. Lesson for every future confirmation: never refit. Load the validated artifact by hash.

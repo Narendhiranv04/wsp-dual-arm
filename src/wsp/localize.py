@@ -18,7 +18,7 @@ import os
 
 import numpy as np
 
-from . import lab as LB
+from . import admit as AD, lab as LB
 
 TRIVIAL = "residual-path layer output with all tokens patched carries the whole contrast by construction"
 
@@ -220,9 +220,14 @@ def main():
         res = {}
         for k, v in ev.items():
             if v and (v.get("closed_loop") or {}).get("accept"):
-                f = v["fit"]
-                r = lab.edit(f["operator"], f["tensor"], strength=f["strength"], k=f["k"])
-                res[k] = {"fit": f, "edit_id": r.get("edit_id"), "final_test": lab.confirm(r["edit_id"])}
+                f = v["fit"]                      # the EXACT validated artifact (a refit is not bit-reproducible)
+                ck = os.path.join(LB.ROOT, "models", "edited", f"g1_{a.task}_lab_{v['edit_id']}")
+                ed, _ = AD._checkpoint_edit(lab, a.task, ck)
+                eid = f"V_{v['edit_id']}"
+                lab.edits[eid] = {"tensors": ed, "operator": f["operator"], "where": f["tensor"],
+                                  "params": {"strength": f["strength"], "k": f["k"], "loaded_from": os.path.basename(ck)}}
+                res[k] = {"fit": f, "edit_id": eid, "validated_checkpoint": os.path.basename(ck),
+                          "final_test": lab.confirm(eid)}
         json.dump(res, open(a.out, "w"), indent=1, default=str)
         print(json.dumps(res, default=str)[:3000])
         return
