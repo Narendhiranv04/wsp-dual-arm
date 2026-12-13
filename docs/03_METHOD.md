@@ -660,3 +660,16 @@ The agents locked the same admitted target unprompted: transfer_cube, phase 2, C
 | E05, for reference | 25 → 4 of 44 | 20 → 40 | 41 → 40 | −0.48 [−0.64, −0.32] |
 
 E09 repairs the same failure mechanism as E05: the giver releases the cube before the held receiver grasps it. Negating it reverses the effect. Its effect is smaller than E05's.
+
+E09 ablations and dose (validation, n = 50):
+
+| Condition | Held drops, original → edited | Held success | Sham success | Paired drop change |
+|---|---|---|---|---|
+| random direction, same spectrum (seed 0) | 25 → 18 of 44 | 20 → 25 | 41 → 40 | −0.16 [−0.30, −0.05] |
+| scale 0.5 | 25 → 13 of 44 | 20 → 32 | 41 → 42 | −0.27 [−0.43, −0.14] |
+| scale 1.0 (E09) | 26 → 11 of 45 | 21 → 35 | 42 → 40 | −0.33 [−0.49, −0.18] |
+| scale 1.5 | 26 → 13 of 45 | 21 → 32 | 42 → 36 | −0.29 [−0.47, −0.13] |
+
+**Caveat on E09's specificity.** Unlike E05's (+0.09, no repair), E09's random-direction control also reduces drops. Part of E09's effect may therefore be a non-specific consequence of perturbing these four tensors (the action head included) rather than the targeted direction. The dose plateaus above 0.5, and at 1.5 the sham success drops (42 → 36).
+
+A single random draw cannot bound the null. Three more draws (seeds 1–3) for E09 and for E05 are queued; these are a diagnostic and do not change E09's session acceptance or its sealed result. The E05/E09 comparison is reported as found: in this pair, the single-tensor edit is the more specific one.
