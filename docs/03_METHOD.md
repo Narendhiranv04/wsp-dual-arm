@@ -723,3 +723,43 @@ G4S.1b is validated only if it passes on **both** independent data sets below:
 2. carry_pot **left** arm on **fresh** discovery seeds 120–139 (`g4s1 validate --measure executed_wait --skip 20 --min-n 8 --min-conditions 4`).
 
 Criterion: the same ρ ≥ 0.8 and decisive-sign agreement, counting only conditions with ≥ 8 closed-loop competent scenes, with at least 4 such conditions ranked. The primary G4S.1 result above is not relabelled. If G4S.1b passes, its admission path is the G4S.1 path with the measure swapped (`--measure executed_wait`).
+
+**Harness v7, session nopatch-1** (Qwen3.8-27B, `--localization nopatch`, 08:32–10:27): **no edit accepted**. The agents locked the same target. Without patch-share information, the investigator and programmer probed with subspace, phase and ablation tools around encoder L2–L3, decoder L0 and the action head. They never edited encoder L0–L1, where both accepted edits (E05, E09) sit.
+
+| Edit | Location | Operator | Offline gain | Drift |
+|---|---|---|---|---|
+| E01 | dec L0 linear2 | protected_contrast | 0.053 | 0.115 |
+| E02 | action head + dec L0 + enc L2, L3 | response allocation | 0.033 | 0.006 |
+| E03 | action head | LEACE | 0.005 | 0.060 |
+| E04 | action head | AlphaEdit | 0.100 | 0.104 |
+
+None passed offline, so no closed loop ran. The second programmer round produced no new candidate.
+
+**Running tally:**
+
+| Arm | Sessions accepted |
+|---|---|
+| map | 1/1 |
+| nopatch | 0/1 |
+| patch reference | 1/7 |
+
+These counts are descriptive. Two more sessions per agent arm remain, plus the deterministic grid.
+
+**G4S.1b independent validation 2** (carry_pot left, fresh discovery seeds 120–139): **not validated**.
+
+| Condition | Branch joint waiting | Closed-loop executed waiting | Closed-loop scenes |
+|---|---|---|---|
+| original | 0.582 | 0.585 | 11 |
+| composed ×0.5 | 0.605 | 0.581 | 14 |
+| composed ×1.0 | 0.600 | 0.613 | 11 |
+| composed ×1.5 | 0.405 | 0.450 | 5 |
+| negated ×1.0 | 0.317 | 0.233 | 5 |
+| random ×1.0 | 0.193 | — | 0 |
+
+- **Ranking.** Only three conditions reach ≥ 8 closed-loop scenes, and among them ρ = −0.5 (fewer than 4 ranked, so it fails). The differences there (≤ 0.03) are within noise.
+- **Absolute agreement.** The surrogate and the closed loop agree in level for every condition that has data: mean absolute difference 0.04.
+- **Verdict.** Per amendment 2 (both independent tests required), G4S.1b is **not validated** on carry_pot. The right-arm test is now moot for G4S.1b; it still runs, since it is G4S.1's own pre-registered right-arm validation.
+
+**Finding (carry_pot ACT, phase 0).** Every edit strong enough to move dependence also breaks the policy's nominal competence: closed-loop competent scenes fall to 0–5. A closed-loop reference measured on so few scenes cannot validate any surrogate, however cheap it is to compute.
+
+**Next.** Suppression (G4S.1/G4S.1b) moves to targets whose edits keep competence. The π0.5 C1 tasks pick_dual_bottles and place_dual_shoes are in the coordination-probe queue. No further carry_pot surrogate variants will be tried, to avoid searching over measures on one task.
