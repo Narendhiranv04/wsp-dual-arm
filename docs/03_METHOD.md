@@ -673,3 +673,13 @@ E09 ablations and dose (validation, n = 50):
 **Caveat on E09's specificity.** Unlike E05's (+0.09, no repair), E09's random-direction control also reduces drops. Part of E09's effect may therefore be a non-specific consequence of perturbing these four tensors (the action head included) rather than the targeted direction. The dose plateaus above 0.5, and at 1.5 the sham success drops (42 → 36).
 
 A single random draw cannot bound the null. Three more draws (seeds 1–3) for E09 and for E05 are queued; these are a diagnostic and do not change E09's session acceptance or its sealed result. The E05/E09 comparison is reported as found: in this pair, the single-tensor edit is the more specific one.
+
+**E09 task-space metrics** (item 5, validation 300–349, n = 50; pre-registered rule). These use the same item-5 analysis as E05.
+- **Held success:** 0.47 → 0.78 (+0.31 [0.16, 0.47]).
+- **Box drops:** 0.49 → 0.18; peak box speed 1.44 → 1.05 m/s (a gentler handover).
+- **Release to success:** +0.37 s [0.10, 0.72].
+- **Nominal:** success 0.84 → 0.80 (−0.04 [−0.12, 0.04]); nominal time ratio 1.01.
+
+The gain is not explained by slowdown, a stationary arm or degraded progress, under either rule. That makes it smaller than E05's (+0.45) on the same seeds.
+
+**Random draw seed 1:** drops 24 → 18, paired −0.15 [−0.33, 0.03]. That is consistent with seed 0 (−0.16), so the non-specific share of E09's drop reduction is estimated at about half. Seeds 2–3 are still running.
