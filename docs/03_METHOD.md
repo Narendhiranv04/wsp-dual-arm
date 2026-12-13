@@ -618,3 +618,23 @@ Smoke check (3 discovery seeds, original policy, left held 2 s):
 - no partner event inside the 4 s window, so inheritance is undefined at phase 0.
 
 The two behavioural measures already disagree in size. The pre-registered validation (task-space dependence against closed-loop executed waiting) decides which one, if either, tracks the closed loop.
+
+**Harness v7, session map-1** (Qwen3.8-27B, `--localization map`, 2026-12-13, 03:14–06:02): **accepted E09**.
+
+The agents locked the same admitted target unprompted: transfer_cube, phase 2, C2, strengthen, left. The investigator called `localize` once. The programmer then received the map and explored encoder L0–L2 and the action head. It moved from two single-tensor AlphaEdit edits (E01, E02) to response-based allocations over the top-ranked locations.
+
+| Edit | Tensors | Offline gain | Drift | Closed loop (validation) |
+|---|---|---|---|---|
+| E04 | enc L0, L1 linear2; action head; dec L0 linear2 | 0.091 | 0.032 | not run (target criterion) |
+| E05 | + enc L2, L3 | 0.157 | 0.063 | not run (drift) |
+| E06 | as E04, strength 2 | 0.130 | 0.052 | **rejected**: +0.04 [−0.17, 0.25], nominal 27 → 19 |
+| E07 | as E04, strength 2.5, tighter norm | 0.095 | 0.016 | not run (target criterion) |
+| **E09** | as E04, strength 2.5, protect weight 0.5, max norm 0.4 | 0.119 | 0.025 | **accepted**: +0.36 [0.07, 0.64], nominal 13 → 12, time ratio 1.02 |
+
+**Sealed final test (E09):** held success +0.29 [0.04, 0.54] over 24 pairs; nominal 19 → 19; time ratio 1.01; untargeted −0.02. Reload invariance passed. Exactly four tensors changed: encoder L0 and L1 linear2, decoder L0 linear2, and the action head.
+
+**Observations:**
+- **Offline drift near the limit did not predict closed-loop preservation.** E06 had drift 0.052 and lost 8 nominal successes, as with lift_pot on π0.5. Both accepted ALOHA edits (E05 and E09) had drift ≤ 0.025.
+- **Multi-layer vs single-layer.** E09 is a multi-layer allocation, whereas the v1 acceptance (E05) was a single tensor. Whether the location or the operator decides is left to the deterministic grid; multi-layer editing is not presumed to be the contribution.
+- **Diagnostics.** E09 gets the same diagnostics as E05: drop events, negate and random ablations, dose, and task-space metrics.
+- **Running tally.** v7 map arm: 1 of 1 sessions so far. Patch reference: 1 of 7.
