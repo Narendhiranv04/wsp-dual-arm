@@ -74,5 +74,5 @@ def test_assess_measures_and_min_n():
     G.MEASURE = "executed_wait"
     r = G.assess(res, min_n=8, min_conditions=3)
     assert r["conditions_ranked"] == ["original", "a", "b"] and r["surrogate_validated"]
-    assert not G.assess(res, min_n=8)["surrogate_validated"]          # fewer than 4 ranked conditions
+    assert not G.assess(res, min_n=8, min_conditions=4)["surrogate_validated"]   # fewer than 4 ranked conditions
     G.MEASURE = "dependence"

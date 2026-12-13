@@ -719,7 +719,7 @@ The gain is not explained by slowdown, a stationary arm or degraded progress, un
 The secondary measure follows the closed loop closely: branch joint-space executed waiting, the same metric as the closed-loop criterion but measured from the phase-isolated branch (0.57/0.58, 0.61/0.59, 0.59/0.54, 0.31/0.29). Rescored post hoc on the data above, it gives ρ = 0.8 over 5 conditions. Because that number was obtained after seeing the data, it is exploratory and validates nothing.
 
 G4S.1b is validated only if it passes on **both** independent data sets below:
-1. carry_pot **right** arm (its own compose; the run already queued in the lane, rescored with `g4s1 rescore --measure executed_wait --min-n 8`);
-2. carry_pot **left** arm on **fresh** discovery seeds 120–139 (`g4s1 validate --measure executed_wait --skip 20 --min-n 8`).
+1. carry_pot **right** arm (its own compose; the run already queued in the lane, rescored with `g4s1 rescore --measure executed_wait --min-n 8 --min-conditions 4`);
+2. carry_pot **left** arm on **fresh** discovery seeds 120–139 (`g4s1 validate --measure executed_wait --skip 20 --min-n 8 --min-conditions 4`).
 
 Criterion: the same ρ ≥ 0.8 and decisive-sign agreement, counting only conditions with ≥ 8 closed-loop competent scenes, with at least 4 such conditions ranked. The primary G4S.1 result above is not relabelled. If G4S.1b passes, its admission path is the G4S.1 path with the measure swapped (`--measure executed_wait`).

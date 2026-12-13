@@ -245,7 +245,7 @@ def _spearman(x, y):
     return LB._r(float(np.corrcoef(rk(x), rk(y))[0, 1])) if len(x) > 2 and np.std(x) > 0 and np.std(y) > 0 else None
 
 
-def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8, skip=0, min_n=0):
+def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8, skip=0, min_n=0, min_conditions=0):
     """Pre-registered surrogate validation on discovery seeds (diagnostic; selects and admits nothing)."""
     eds = {f"composed{k}": ed for k, ed, _ in AD._composed(L, task, arm, phases, composed, (0.5, 1.0, 1.5))}
     L.target = None
@@ -265,11 +265,11 @@ def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8, skip=0,
                      "per_scene_surrogate": sur, "per_scene_closed_loop": cl["per_scene"]}
         print(name, json.dumps({k: res[name][k] for k in ("surrogate", "closed_loop")}, default=str), flush=True)
     return {"probe": "g4s1_validation", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "hold_s": seconds,
-            "seeds_skipped": skip, "scenes": len(sc), "conditions": list(conds), **assess(res, rho_min, min_n),
+            "seeds_skipped": skip, "scenes": len(sc), "conditions": list(conds), **assess(res, rho_min, min_n, min_conditions),
             "by_condition": res}
 
 
-def assess(res, rho_min=0.8, min_n=0, min_conditions=4):
+def assess(res, rho_min=0.8, min_n=0, min_conditions=0):
     """Validation criterion for the current MEASURE from per-condition results (also used to rescore a saved
     validation file under another measure: both measures are recorded per scene)."""
     m = lambda name, a, b: res[name][a][b]["mean"]
@@ -310,6 +310,7 @@ def main():
     ap.add_argument("--measure", default="dependence", choices=["dependence", "executed_wait"],
                     help="surrogate measure: G4S.1 task-space dependence | G4S.1b branch joint-space executed waiting")
     ap.add_argument("--min-n", type=int, default=0, help="validate: closed-loop scenes a condition needs to be ranked")
+    ap.add_argument("--min-conditions", type=int, default=0, help="validate/rescore: ranked conditions required (G4S.1b: 4)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     global MEASURE
@@ -320,7 +321,7 @@ def main():
         v = json.load(open(a.files[0]))
         r = {**{k: v[k] for k in ("probe", "task", "policy", "arm", "phases", "hold_s", "scenes", "conditions")},
              "seeds_skipped": v.get("seeds_skipped", 0), "rescored_from": os.path.basename(a.files[0]),
-             **assess(v["by_condition"], min_n=a.min_n)}
+             **assess(v["by_condition"], min_n=a.min_n, min_conditions=a.min_conditions)}
     else:
         AD.PROTO = a.units_from
         L = LB.Lab(a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol="G4S.1")
@@ -333,7 +334,8 @@ def main():
         elif a.what == "score":
             r = score(L, a.task, a.arm, a.phases, a.seconds, a.composed, n=a.n, skip=a.skip)
         else:
-            r = validate(L, a.task, a.arm, a.phases, a.seconds, a.composed, a.n, skip=a.skip, min_n=a.min_n)
+            r = validate(L, a.task, a.arm, a.phases, a.seconds, a.composed, a.n, skip=a.skip, min_n=a.min_n,
+                         min_conditions=a.min_conditions)
     json.dump(r, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in r.items() if not k.startswith(("per_scene", "by_condition"))}, default=str)[:3000])
 
