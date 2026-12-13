@@ -884,7 +884,10 @@ Diagnostics running for the exhaustive edit, the same set as E05 and E09: drop e
 
 Observed (diagnostic, admits nothing):
 - **Offline direction wrong in closed loop.** On the right arm, the G4S composed edit, fitted to *suppress* by the offline objective, *raises* closed-loop waiting (0.36 → 0.71). Its negation lowers it (0.36 → 0.11, 11 scenes, decisive). The offline objective's direction is wrong in closed loop here, as it was on the left.
-- **Next registered step: G4S.2.** A suppression objective needs a behavioural fitting signal. G4S.2 (to be pre-registered) will fit coefficients from matched closed-loop finite differences directly. It needs no surrogate, at higher compute cost, as the owner's G4S.1 approval allows.
+- **Candidate next step: G4S.2.** A suppression objective needs a behavioural fitting signal.
+  - **What it would do:** fit edit coefficients from matched closed-loop finite differences directly, with no surrogate, at higher compute cost. This is within the owner's G4S.1 approval.
+  - **Where it would not run:** carry_pot. The registered commitment above stands: no further measure variants on carry_pot, where every effective edit collapses competence.
+  - **When it gets registered:** only when a C1 target shows closed-loop dependence in the coordination probes and keeps competence under small edits (pick_dual_bottles or place_dual_shoes on π0.5 are queued). It will be registered before any measurement on that target.
 
 **π0.5 handover_mic coordination probe, trigger "any"** (hold one arm for the registered window at its first grasp; 3 replicates per seed of held, matched sham and both-held oracle; seeds 200000+):
 
