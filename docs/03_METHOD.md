@@ -837,7 +837,7 @@ Untargeted-direction inheritance has a paired median of +0.18: with the *other* 
 
 Diagnostics running for the exhaustive edit, the same set as E05 and E09: drop events, negation, 4 random draws, dose, item 5.
 
-**Exhaustive-search edit diagnostics** (validation n = 50). These are diagnostics, so the acceptance stands.
+**Exhaustive-search edit diagnostics** (validation split; 42–45 paired competent scenes per condition). These are diagnostics, so the acceptance stands.
 
 | Condition | Held drops | Held success | Sham success | Paired drop change |
 |---|---|---|---|---|
