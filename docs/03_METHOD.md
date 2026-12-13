@@ -933,3 +933,27 @@ Observed (diagnostic, admits nothing):
   - the G4S preservation, budget, held-out and invariance requirements.
   
   These must be registered before any further pick_dual_bottles measurement.
+
+### G4S.2 stage 1: pick_dual_bottles π0.5 dependence and necessity gates (pre-registered 2026-12-13, before any further pick_dual_bottles measurement)
+
+The post-hoc waiting above found the candidate. Stage 1 confirms it on fresh scenes and adds the physical-necessity test that RoboTwin lacked. The edit stage (stage 2) is registered separately, after stage 1 and before any fitting. Nothing is fitted or selected here.
+
+**Run.** `robotwin_hold --task pick_dual_bottles --trigger any --arm {left, right} --seeds 20 --reps 3 --seed-start 200100 --on-schedule`.
+- Served JAX model unchanged.
+- Fresh discovery scenes are the first 20 competent expert-eligible seeds from 200100. They are disjoint from the post-hoc scenes (200000–200022).
+- Each replicate has:
+  - matched sham;
+  - target arm held 2 s at its trigger;
+  - both-held oracle;
+  - **on-schedule replay**: target held, while the partner executes the nominal run's own command increments over the hold window instead of the policy's. After release, the policy replans for both arms. This is the RoboTwin analogue of the phase-isolated necessity replay (`episode(track=...)`, tested in `tests/test_admit.py`).
+- Partner executed waiting (`executed_wait` against the nominal run) is recorded for every run.
+
+**Criteria, per arm** (G4S thresholds unchanged; ≥ 16 competent scenes; scene means; 95% bootstrap CI over scenes):
+1. **Dependence.** Partner waiting, held − sham, ≥ 0.10 with CI lower bound > 0.
+2. **Physically unnecessary.** On-schedule success / sham success ≥ 0.80, the G4S isolation ratio.
+3. **Replay fidelity.** Mean on-schedule partner waiting within ±0.05 of 0. Otherwise the replay is flagged unfaithful and that arm admits nothing.
+4. **Competence.** Already passed: 0.98, screen 2.
+
+An arm passing 1–3 goes to stage 2. Both arms are reported whatever the outcome.
+
+**Queue.** Stage 1 runs after the place_dual_shoes "any" probes and before the "both"-trigger probes, handover_block and dump_bin_bigbin, following the owner's priorities: first accepted π0.5 edit, and suppression, ahead of expansion. One RoboTwin client at a time.

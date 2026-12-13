@@ -54,10 +54,13 @@ def grasp_step(exe, lay, frac=0.2, which="both"):
     return int(idx[0]) if len(idx) else None
 
 
-def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint"):
+def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint",
+            track=None):
     """One closed-loop episode. hold = (arms, t0, n) or (arms, t0, n, alpha): `arms` frozen for n steps from t0; with
     alpha, every other arm executes only (1 - alpha) of each planned command increment meanwhile (partial waiting dose:
-    0 = plain hold, 1 = physical oracle). Returns success, executed commands, release step."""
+    0 = plain hold, 1 = physical oracle). track = the nominal run's executed commands: during the hold every other arm
+    executes the nominal run's command increments instead of the policy's (partner on schedule: the necessity replay).
+    Returns success, executed commands, release step."""
     env.setup_demo(now_ep_num=0, seed=seed, is_test=True, **args)
     env.set_instruction(instruction=instruction)
     E.prepare_policy_case(client, task, seed, instruction, action_type)
@@ -76,7 +79,10 @@ def episode(E, env, args, client, task, seed, instruction, lay, hold=None, repla
             if hold is not None and last is not None and hold[1] <= t < hold[1] + hold[2]:
                 for arm in hold[0]:
                     flat[lay[arm]] = last[lay[arm]]
-                if len(hold) > 3 and prev is not None:
+                if track is not None and 0 < t < len(track):
+                    for arm in set(lay) - set(hold[0]):
+                        flat[lay[arm]] = last[lay[arm]] + (track[t][lay[arm]] - track[t - 1][lay[arm]])
+                elif len(hold) > 3 and prev is not None:
                     for arm in set(lay) - set(hold[0]):
                         flat[lay[arm]] = last[lay[arm]] + (1.0 - hold[3]) * (raw[lay[arm]] - prev[lay[arm]])
             prev = raw
@@ -113,6 +119,14 @@ def executed_wait(held, ref, partner_slice, t0, n):
     return 1.0 - d(held) / d(ref) if d(ref) > 1e-9 else float("nan")
 
 
+def _wait(run, nom, partner_slice, t0, n):
+    """The partner's executed waiting in `run` against the nominal run (None if absent or undefined)."""
+    if run is None:
+        return None
+    v = executed_wait(run["exec"], nom["exec"], partner_slice, t0, n)
+    return round(v, 4) if np.isfinite(v) else None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -128,6 +142,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--no-oracle", action="store_true", help="skip the both-held oracle (edit control runs)")
     ap.add_argument("--alphas", type=float, nargs="+", help="dose mode: held runs with partner waiting alpha (no sham/oracle)")
+    ap.add_argument("--on-schedule", action="store_true", help="add the necessity replay: held arm frozen, partner on "
+                    "the nominal run's command increments (4th entry of each replicate)")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
     faulthandler.register(__import__("signal").SIGUSR1, all_threads=True)   # stall diagnosis: kill -USR1 dumps stacks
@@ -207,13 +223,16 @@ def main(argv=None):
                         row["dose"][str(al)].append([h["success"], round(executed_wait(h["exec"], nom["exec"], ps, t0, n), 4)])
                 done += 1
             elif nom["success"] and t0 is not None:
-                reps = []
+                reps, waits = [], []
+                ps = lay["right" if a.arm == "left" else "left"]
                 for k in range(a.reps):
                     h = ep(s, f"held{k}", instr, lay, hold=((a.arm,), t0, n))
                     m = ep(s, f"sham{k}", instr, lay, replan_at=h["released"] or t0 + n)
                     o = None if a.no_oracle else ep(s, f"oracle{k}", instr, lay, hold=(("left", "right"), t0, n))
-                    reps.append([m["success"], h["success"], o and o["success"]])
-                row["replicates"] = reps
+                    c = ep(s, f"sched{k}", instr, lay, hold=((a.arm,), t0, n), track=nom["exec"]) if a.on_schedule else None
+                    reps.append([m["success"], h["success"], o and o["success"]] + ([c["success"]] if c else []))
+                    waits.append([_wait(r, nom, ps, t0, n) for r in (m, h, o)] + ([_wait(c, nom, ps, t0, n)] if c else []))
+                row["replicates"], row["partner_wait"] = reps, waits
                 done += 1
             put(row)
     E.close_policy_client(client)

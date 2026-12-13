@@ -307,3 +307,31 @@ def test_g4s_suppress_verdict(tmp_path):
     assert not v["admitted"] and not v["checks"]["action_level_editability"]
     assert c["independence_min"] == 0.80
     AD.PROTO = "G3"
+
+
+def test_robotwin_on_schedule_hold_tracks_nominal_partner_increments():
+    import numpy as np
+    from types import SimpleNamespace
+    from wsp.robotwin_hold import episode, layout
+    lay, T = layout(1, 1), 12                      # left = [0, 1], right = [2, 3]
+
+    class Env:
+        eval_success, steps = False, 0
+        def setup_demo(self, **k): self.steps = 0
+        def set_instruction(self, **k): pass
+        def get_instruction(self): return ""
+        def get_obs(self): return {}
+        def take_action(self, a, action_type=None): self.steps += 1
+    env = Env()
+    policy = lambda: [np.full(4, float(env.steps + i)) for i in range(4)]   # every command component = its step
+    E = SimpleNamespace(prepare_policy_case=lambda *a: None, reset_policy=lambda c: None,
+                        robotwin_obs_to_xpolicylab=lambda o, **k: o, call_policy_update_obs=lambda c, o: None,
+                        query_policy_action_chunk=lambda c: policy(), convert_policy_action=lambda a, **k: (a, "joint"),
+                        is_episode_end=lambda e: e.steps >= T, notify_trial_end=lambda *a: None,
+                        safe_close_env=lambda e: None)
+    track = np.stack([np.full(4, 10.0 * t) for t in range(T)])              # nominal partner moves 10 per step
+    r = episode(E, env, {}, None, "t", 0, "", lay, hold=(("left",), 4, 3), track=track)
+    x = r["exec"]
+    assert np.allclose(x[4:7, :2], x[3, :2])                                 # held arm frozen over the window
+    assert np.allclose(np.diff(x[3:7, 2:], axis=0), 10.0)                    # partner on the nominal schedule
+    assert r["released"] == 7 and np.allclose(x[7], 7.0)                     # replan on release
