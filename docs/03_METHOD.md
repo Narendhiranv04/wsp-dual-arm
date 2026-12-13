@@ -973,3 +973,14 @@ The arms cannot be told apart (Fisher exact p = 1.0).
 - **Primary outcome:** sessions with an accepted edit per arm, two-sided Fisher exact test.
 - **Secondary outcome (descriptive):** each session's best offline constrained gain, i.e. the scene waiting gain of the best candidate within the drift limit.
 - **Power, stated in advance:** even 5 vs 5 can only detect a large difference. A null result is reported as inconclusive, not as "no effect".
+
+**π0.5 place_dual_shoes probe, left arm held, trigger "any".**
+- **Sample:** 58 seeds tried to reach 20 competent scenes. The watchdog restarted the client 17 times; the hangs are infrastructural.
+- **Success:**
+  - sham 0.77, held 0.72, oracle 0.78;
+  - held − sham −0.05 [−0.22, 0.12].
+- **Partner waiting** (same post-hoc measure as the earlier table): held 0.25, sham 0.00, held − sham **+0.25 [0.16, 0.33]**.
+
+As on pick_dual_bottles, each arm places its own shoe and the partner slows by a quarter when the other is held, with no clear loss of success. This makes place_dual_shoes a second π0.5 C1 candidate. The same caveats apply: post hoc, necessity untested, and lower competence (sham 0.77).
+
+Any place_dual_shoes suppression work gets its own stage-1 registration (fresh scenes, on-schedule replay), queued after pick_dual_bottles stage 1. The right-arm "any" probe runs as queued.
