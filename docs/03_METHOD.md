@@ -984,3 +984,19 @@ The arms cannot be told apart (Fisher exact p = 1.0).
 As on pick_dual_bottles, each arm places its own shoe and the partner slows by a quarter when the other is held, with no clear loss of success. This makes place_dual_shoes a second π0.5 C1 candidate. The same caveats apply: post hoc, necessity untested, and lower competence (sham 0.77).
 
 Any place_dual_shoes suppression work gets its own stage-1 registration (fresh scenes, on-schedule replay), queued after pick_dual_bottles stage 1. The right-arm "any" probe runs as queued.
+
+**v7 map-5: E03 accepted, sealed final test passed.**
+- **Edit:** EMMET on `encoder.layers.0.linear2`; strength 3.0, k 2, protect tolerance 0.25, ridge 1.0; 1,638,400 scalars in one tensor.
+- **Target:** transfer_cube C2 strengthen, left arm, phase 2.
+- **Offline:** gain +0.108, drift 0.022, target ratio 0.74; target, protected and drift tests all pass.
+- **Closed loop:**
+
+| Split | Pairs | Original held success | Paired gain | Nominal success (original → edited) | Time ratio | Untargeted (median) |
+|---|---|---|---|---|---|---|
+| validation | 14 | 0.36 | +0.50 [0.14, 0.79] | 13 → 12 | 1.00 | −0.28 |
+| sealed final test | 26 | 0.27 | **+0.46 [0.23, 0.65]** | 19 → 20 | 1.00 | −0.07 |
+
+- **Checks:** reload invariance ok, checkpoint sha256 ef13013a…; the final test ran on that exact artifact.
+- **Relation to E05.** E03 is a near-relative of E05 (EMMET, `encoder.layers.1.linear2`): the same operator on the same sublayer type, one layer earlier.
+- **Map arm.** The session used the map, whose top layer is the encoder layer-0 state tokens.
+- **Diagnostics.** The E05/E09 set runs on the exact artifact: drop events, negation, random s0–s3, dose 0.5/1.5, and the task-space check (item 5), which flagged the exhaustive-search edit.
