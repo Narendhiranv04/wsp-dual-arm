@@ -1000,3 +1000,24 @@ Any place_dual_shoes suppression work gets its own stage-1 registration (fresh s
 - **Relation to E05.** E03 is a near-relative of E05 (EMMET, `encoder.layers.1.linear2`): the same operator on the same sublayer type, one layer earlier.
 - **Map arm.** The session used the map, whose top layer is the encoder layer-0 state tokens.
 - **Diagnostics.** The E05/E09 set runs on the exact artifact: drop events, negation, random s0–s3, dose 0.5/1.5, and the task-space check (item 5), which flagged the exhaustive-search edit.
+
+**G4S.2 stage 1, pick_dual_bottles, left arm held: passes all criteria.** 20 fresh competent scenes from seed 200100; 3 replicates per scene.
+
+| Condition | Success | Partner waiting |
+|---|---|---|
+| sham | 0.97 | −0.01 |
+| held | 0.95 | 0.31 |
+| both-held oracle | 0.95 | 1.00 |
+| on-schedule replay | 1.00 | 0.00 |
+
+| Criterion | Value | Threshold | Result |
+|---|---|---|---|
+| 1. Dependence (held − sham partner waiting) | +0.31 [0.23, 0.40] | ≥ 0.10, CI > 0 | pass |
+| 2. Necessity (on-schedule / sham success) | 1.03 [1.00, 1.09] | ≥ 0.80 | pass: waiting unnecessary |
+| 3. Replay fidelity (on-schedule partner waiting) | 0.00 | within ±0.05 | pass |
+| Scenes | 20 | ≥ 16 | pass |
+
+- **What this shows.** When the left arm is held, the π0.5 policy makes the right arm wait about a third of its motion. If the right arm instead keeps to its own nominal schedule, the task succeeds at least as often.
+- **Status.** This is the first confirmed physically unnecessary dependence on π0.5: a C1 suppress target. The post-hoc finding replicated on fresh scenes.
+- **Next.** The right arm runs next. Stage 2 (the edit) will be pre-registered before any fitting.
+- **Scoring.** Scratch script, implementing exactly the criteria registered above.
