@@ -815,3 +815,24 @@ That run therefore tested a near-copy, not the exact validated artifact:
 `localize confirm` now loads the exact validated checkpoint (parameter differences against the original, no refit), and the sealed test is being run once on that artifact. Both results will be reported. The validated-artifact result is the primary one, and the near-copy run is disclosed as above.
 
 The agents' path was not affected: the orchestrator confirms the same in-memory edit it evaluated. Lesson for every future confirmation: never refit. Load the validated artifact by hash.
+
+**Exhaustive-search arm, sealed final test on the exact validated artifact** (sha256 `71299ed9…`, matching validation; 16 final-test seeds extended per protocol). **Accepted.**
+
+| Measure | Result |
+|---|---|
+| Held success | +0.375 [0.083, 0.625] over 24 pairs (original level 0.29) |
+| Nominal | 19 → 19 |
+| Time ratio | 1.00 |
+| Reload invariance | passed |
+
+Untargeted-direction inheritance has a paired median of +0.18: with the *other* arm held, the left arm now inherits more of that delay. G4.1 applies the untargeted limit only to suppression, so this does not affect acceptance. It is nonetheless a specificity difference from E05 (0.00) and E09 (−0.02): this edit broadens waiting in both directions rather than only the targeted one.
+
+**Accepted strengthening edits on this target (sealed final test):**
+
+| Edit | Source | Final-test held gain | Untargeted |
+|---|---|---|---|
+| E05 | agent v1, enc L1 linear2, EMMET | +0.55 [0.27, 0.82] (11 pairs) | 0.00 |
+| E09 | agent v7 map-1, 4 tensors | +0.29 [0.04, 0.54] (24 pairs) | −0.02 |
+| exhaustive | no agent, dec L0 cross-attn value, rank_one | +0.375 [0.08, 0.63] (24 pairs) | +0.18 |
+
+Diagnostics running for the exhaustive edit, the same set as E05 and E09: drop events, negation, 4 random draws, dose, item 5.
