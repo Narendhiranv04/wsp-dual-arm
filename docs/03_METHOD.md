@@ -638,3 +638,25 @@ The agents locked the same admitted target unprompted: transfer_cube, phase 2, C
 - **Multi-layer vs single-layer.** E09 is a multi-layer allocation, whereas the v1 acceptance (E05) was a single tensor. Whether the location or the operator decides is left to the deterministic grid; multi-layer editing is not presumed to be the contribution.
 - **Diagnostics.** E09 gets the same diagnostics as E05: drop events, negate and random ablations, dose, and task-space metrics.
 - **Running tally.** v7 map arm: 1 of 1 sessions so far. Patch reference: 1 of 7.
+
+**lift_pot π0.5 strength-sweep result** (diagnostic; the scale-1.0 verdict "not supported: fails nominal preservation" stands). Each scale is paired with the original's held runs over the scenes competent under both; nominal success is measured on the original's competent scenes that were observed.
+
+| Scale | Scenes | Held success change | Sham change | Executed-waiting change | Nominal kept | Steps ratio |
+|---|---|---|---|---|---|---|
+| 0.25 | 16 | +0.04 [−0.08, 0.19] | 0.00 | −0.01 [−0.06, 0.04] | 16/16 | 1.01 |
+| 0.5 | 18 | +0.06 [−0.09, 0.20] | 0.00 [−0.06, 0.06] | +0.07 [0.01, 0.13] | 18/19 | 1.03 |
+| 1.0 | 15 | +0.22 [0.04, 0.36] | −0.09 [−0.18, −0.02] | −0.01 [−0.18, 0.14] | 15/20 | 1.09 |
+
+- **Trade-off.** Held gain and nominal loss appear together, only at scale 1.0. Below that the edit preserves nominal behaviour but does not change held success.
+- **Waiting.** Executed waiting rises slightly only at 0.5, an order of magnitude below the +0.41 the dose calibration requires. At no scale does this composed edit produce the coordination change that would explain a held-success gain.
+- **Infrastructure exclusions.** Seeds 202043 (×0.25) and 202020 (×0.5) were excluded after CUDA-graph capture failures (`docs/04_INFRASTRUCTURE.md`).
+
+**E09 diagnostics** (validation, n = 50, G3 events; same protocol as E05):
+
+| Condition | Held drops, original → edited | Held success | Sham success | Paired drop change |
+|---|---|---|---|---|
+| E09 | 26 → 11 of 45 | 21 → 35 | 42 → 40 | −0.33 [−0.49, −0.18] |
+| E09 negated | 25 → 41 of 44 | 21 → 5 | 41 → 40 | +0.36 [0.20, 0.52] |
+| E05, for reference | 25 → 4 of 44 | 20 → 40 | 41 → 40 | −0.48 [−0.64, −0.32] |
+
+E09 repairs the same failure mechanism as E05: the giver releases the cube before the held receiver grasps it. Negating it reverses the effect. Its effect is smaller than E05's.
