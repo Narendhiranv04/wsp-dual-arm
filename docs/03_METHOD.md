@@ -695,3 +695,31 @@ The gain is not explained by slowdown, a stationary arm or degraded progress, un
 - **E05:** random perturbations of its tensor never repair the failure.
 - **E09:** random perturbations of its four tensors (action head included) sometimes reduce drops, by about a quarter of E09's effect on average.
 - **Overall:** the single-tensor E05 is both larger and cleaner. This favours precise localisation over spreading an edit across layers, and it is input to the location-vs-operator analysis, not a conclusion from it.
+
+**G4S.1 surrogate validation, carry_pot left phase 0** (13 competent discovery scenes; hold 2 s). **Not validated.**
+
+| Condition | Surrogate dependence (primary) | Surrogate joint waiting (secondary) | Closed-loop executed waiting | Closed-loop scenes |
+|---|---|---|---|---|
+| original | 0.109 | 0.566 | 0.579 | 14 |
+| composed ×0.5 | 0.137 | 0.611 | 0.592 | 12 |
+| composed ×1.0 | 0.179 | 0.591 | 0.544 | 10 |
+| composed ×1.5 | 0.207 | 0.444 | −0.025 | 3 |
+| negated ×1.0 | 0.054 | 0.305 | 0.286 | 5 |
+| random ×1.0 | 0.064 | 0.250 | — | 0 |
+
+- **Spearman ρ** (primary vs closed loop) = −0.3, below the 0.8 threshold.
+- **Decisive sign checks:**
+  - negated: agrees;
+  - ×1.5: disagrees (closed loop −0.61 over 2 scenes, surrogate +0.10).
+- **Verdict.** The surrogate is not used for admission on this task and arm.
+- **Lost competence under the edits.** Larger edits make the policy fail nominally: closed-loop competent scenes fall from 14 to 3, and to 0 for the random edit. The phase-isolated branch starts from the original's state and cannot see that.
+
+**G4S.1 amendment 2** (pre-registered 2026-12-13, after the result above and before any further G4S.1 run): candidate surrogate **G4S.1b**.
+
+The secondary measure follows the closed loop closely: branch joint-space executed waiting, the same metric as the closed-loop criterion but measured from the phase-isolated branch (0.57/0.58, 0.61/0.59, 0.59/0.54, 0.31/0.29). Rescored post hoc on the data above, it gives ρ = 0.8 over 5 conditions. Because that number was obtained after seeing the data, it is exploratory and validates nothing.
+
+G4S.1b is validated only if it passes on **both** independent data sets below:
+1. carry_pot **right** arm (its own compose; the run already queued in the lane, rescored with `g4s1 rescore --measure executed_wait --min-n 8`);
+2. carry_pot **left** arm on **fresh** discovery seeds 120–139 (`g4s1 validate --measure executed_wait --skip 20 --min-n 8`).
+
+Criterion: the same ρ ≥ 0.8 and decisive-sign agreement, counting only conditions with ≥ 8 closed-loop competent scenes, with at least 4 such conditions ranked. The primary G4S.1 result above is not relabelled. If G4S.1b passes, its admission path is the G4S.1 path with the measure swapped (`--measure executed_wait`).

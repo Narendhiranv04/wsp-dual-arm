@@ -58,3 +58,21 @@ def test_paired_and_verdict(tmp_path):
 
 def test_spearman():
     assert G._spearman([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0 and G._spearman([1, 2, 3], [3, 2, 1]) == -1.0
+
+
+def test_assess_measures_and_min_n():
+    rows = lambda v: [{"seed": s, "dependence": v[0], "executed_wait": v[1]} for s in range(10)]
+    cl = lambda w, n=10: {"executed_wait": {"mean": w, "ci95": [w - 0.01, w + 0.01], "n_scenes": n}}
+    res = {}
+    for k, (dep, ew, w, n) in {"original": (0.1, 0.6, 0.6, 10), "a": (0.2, 0.5, 0.5, 10), "b": (0.3, 0.3, 0.3, 10),
+                               "c": (0.4, 0.1, 0.1, 2)}.items():
+        res[k] = {"surrogate": {"dependence": {"mean": dep}, "executed_wait": {"mean": ew}}, "closed_loop": cl(w, n),
+                  "per_scene_surrogate": rows((dep, ew)),
+                  "per_scene_closed_loop": [{"seed": s, "executed_wait": w} for s in range(n)]}
+    G.MEASURE = "dependence"
+    assert G.assess(res)["spearman_surrogate_vs_closed_loop_wait"] == -1.0 and not G.assess(res)["surrogate_validated"]
+    G.MEASURE = "executed_wait"
+    r = G.assess(res, min_n=8, min_conditions=3)
+    assert r["conditions_ranked"] == ["original", "a", "b"] and r["surrogate_validated"]
+    assert not G.assess(res, min_n=8)["surrogate_validated"]          # fewer than 4 ranked conditions
+    G.MEASURE = "dependence"

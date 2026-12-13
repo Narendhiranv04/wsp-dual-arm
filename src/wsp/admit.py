@@ -735,7 +735,7 @@ def isolation(L, task, arm, phases, seconds, n=30):
             "isolated_ratio": LB._r(k / b) if b else None, "per_scene": res}
 
 
-def _closed_dependence(L, task, arm, trig, seconds, n):
+def _closed_dependence(L, task, arm, trig, seconds, n, skip=0):
     """Diagnostic (not an admission criterion): closed-loop dependence under the target hold (replan executor, matched
     sham, protocol replicates): the partner's executed waiting over the hold window and its next-event delay
     inheritance (delay / hold), per competent discovery scene."""
@@ -743,7 +743,7 @@ def _closed_dependence(L, task, arm, trig, seconds, n):
     hor, hold = L._horizon(task), int(float(seconds) * hz)
     reps = LB.PROTOCOLS[PROTO]["admission"]["replicates"][LB.TASKS[task]["platform"]]
     other, rows = "right" if arm == "left" else "left", []
-    for s in L._seeds("discovery", n):
+    for s in L._seeds("discovery", skip + n)[skip:]:
         nom = L._sham_run(task, s)
         t0 = L._t0(nom, trig)
         if not nom["success"] or t0 is None:

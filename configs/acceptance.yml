@@ -213,6 +213,9 @@ protocols:
   #    (paired mean <= -max(reduction_min, reduction_rel x baseline), 95% CI upper bound < 0) on scenes 1-n (strength
   #    selection) AND fresh scenes n+1-2n (same strength), with offline drift <= 0.06 and protected ratio 0.80-1.25;
   #  - closed-loop confirmation, weight budget, held-out evaluation and reload invariance exactly as G4S.
+  # G4S.1b (amendment 2, 2026-12-13): same path with the branch joint-space executed waiting as the surrogate
+  # (`g4s1 --measure executed_wait`); validation counts only conditions with >= 8 closed-loop scenes, >= 4 ranked,
+  # and must pass on carry_pot right AND on carry_pot left fresh seeds 120-139 (docs/03_METHOD.md).
   G4S.1:
     <<: *g4
     admission:

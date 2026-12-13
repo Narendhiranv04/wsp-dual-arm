@@ -43,6 +43,7 @@ from . import admit as AD, lab as LB, policy as PO
 
 OTHER = {"left": "right", "right": "left"}
 MOVE_MIN = 0.01          # m: the reference partner must move this much over the window for a defined dependence
+MEASURE = "dependence"   # surrogate measure: G4S.1 "dependence" (task space); G4S.1b "executed_wait" (branch, joint space)
 
 
 @contextlib.contextmanager
@@ -130,8 +131,9 @@ def summary(rows):
     return {k: LB.boot([r[k] for r in rows]) for k in ("dependence", "executed_wait", "inheritance")}
 
 
-def paired(a, b, key="dependence"):
+def paired(a, b, key=None):
     """Per-scene paired change b - a of `key` (same seeds), bootstrapped over scenes."""
+    key = key or MEASURE
     A = {r["seed"]: r[key] for r in a}
     return LB.boot([r[key] - A[r["seed"]] for r in b if r.get(key) is not None and A.get(r["seed"]) is not None])
 
@@ -156,10 +158,10 @@ def responses(L, task, arm, phases, seconds, n=20, eps=0.5, drift_max=0.06, prot
         up = surrogate(L, task, arm, sc, seconds, {pname: eps * u})
         dn = surrogate(L, task, arm, sc, seconds, {pname: -eps * u})
         d = paired(dn, up)
-        per[t] = {"dependence_fd": {"mean": None if d["mean"] is None else LB._r(d["mean"] / (2 * eps)),
+        per[t] = {f"{MEASURE}_fd": {"mean": None if d["mean"] is None else LB._r(d["mean"] / (2 * eps)),
                                     "ci95": [None if x is None else LB._r(x / (2 * eps)) for x in d["ci95"]],
                                     "n_scenes": d["n_scenes"]}}
-        b.append(per[t]["dependence_fd"]["mean"] or 0.0)
+        b.append(per[t][f"{MEASURE}_fd"]["mean"] or 0.0)
         print(t, json.dumps(per[t]), flush=True)
     for sp in ("discovery", "calibration"):
         AD._pairs(L, task, sp)
@@ -169,7 +171,7 @@ def responses(L, task, arm, phases, seconds, n=20, eps=0.5, drift_max=0.06, prot
     b = np.array([b[list(units).index(t)] for t in names])
     c, pred, Q = AD._allocate(-b, D, P, np.linalg.norm(P0), drift_max, protected_tol)   # max (-b).c: less dependence
     L.target = None
-    return {"probe": "g4s1_responses", "task": task, "policy": L.kind, "arm": arm, "phases": phases,
+    return {"probe": "g4s1_responses", "measure": MEASURE, "task": task, "policy": L.kind, "arm": arm, "phases": phases,
             "objective": "suppress", "eps": eps, "hold_s": seconds, "calibration_scenes": len(sc),
             "baseline": summary(base), "per_tensor": per,
             "offline_waiting_gain_per_unit_edit": dict(zip(names, np.round(g, 4).tolist())),
@@ -194,7 +196,7 @@ def score(L, task, arm, phases, seconds, fitted, scales=(0.5, 1.0, 1.5), n=20, s
         sweep[str(k)] = {"dependence_change": paired(base, rows), "edited": summary(rows),
                          "normal_drift_rms": off.get("normal_drift_rms"), "protected_ratio": off.get("protected_ratio")}
         print("scale", k, json.dumps(sweep[str(k)], default=str), flush=True)
-    return {"probe": "g4s1_score", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "fitted": fitted,
+    return {"probe": "g4s1_score", "measure": MEASURE, "task": task, "policy": L.kind, "arm": arm, "phases": phases, "fitted": fitted,
             "heldout_seeds": [s for s, _, _ in sc], "baseline": summary(base), "strength_sweep": sweep}
 
 
@@ -212,7 +214,7 @@ def verdict(files):
     iso = (R.get("phase_isolated_necessity") or [None])[0]
     val = (R.get("g4s1_validation") or [None])[0]
     sc = sorted(R.get("g4s1_score") or [], key=lambda d: min(d["heldout_seeds"] or [0]))
-    base = (sc[0]["baseline"]["dependence"] if sc else {}) or {}
+    base = (sc[0]["baseline"][sc[0].get("measure", "dependence")] if sc else {}) or {}
     need = max(c["reduction_min"], c["reduction_rel"] * (base.get("mean") or 0.0))
 
     def ok(row):
@@ -243,13 +245,13 @@ def _spearman(x, y):
     return LB._r(float(np.corrcoef(rk(x), rk(y))[0, 1])) if len(x) > 2 and np.std(x) > 0 and np.std(y) > 0 else None
 
 
-def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8):
+def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8, skip=0, min_n=0):
     """Pre-registered surrogate validation on discovery seeds (diagnostic; selects and admits nothing)."""
     eds = {f"composed{k}": ed for k, ed, _ in AD._composed(L, task, arm, phases, composed, (0.5, 1.0, 1.5))}
     L.target = None
     conds = {"original": None, **eds, "negated1.0": AD.ablate(eds["composed1.0"], "negate"),
              "random1.0": AD.ablate(eds["composed1.0"], "random", seed=0)}
-    sc = scenes(L, task, arm, phases, "discovery", n)
+    sc = scenes(L, task, arm, phases, "discovery", n, skip)
     p = min(int(x) for x in phases)
     trig = "start" if p == 0 else f"stage:{p}"
     res = {}
@@ -257,32 +259,42 @@ def validate(L, task, arm, phases, seconds, composed, n=20, rho_min=0.8):
         sur = surrogate(L, task, arm, sc, seconds, ed)
         with applied(L._policy(task)[0], ed):
             L._sham.clear()                   # closed-loop shams must come from the policy under test
-            cl = AD._closed_dependence(L, task, arm, trig, seconds, n)
+            cl = AD._closed_dependence(L, task, arm, trig, seconds, n, skip)
         L._sham.clear()
         res[name] = {"surrogate": summary(sur), "closed_loop": {k: cl[k] for k in ("executed_wait", "inheritance")},
                      "per_scene_surrogate": sur, "per_scene_closed_loop": cl["per_scene"]}
         print(name, json.dumps({k: res[name][k] for k in ("surrogate", "closed_loop")}, default=str), flush=True)
+    return {"probe": "g4s1_validation", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "hold_s": seconds,
+            "seeds_skipped": skip, "scenes": len(sc), "conditions": list(conds), **assess(res, rho_min, min_n),
+            "by_condition": res}
+
+
+def assess(res, rho_min=0.8, min_n=0, min_conditions=4):
+    """Validation criterion for the current MEASURE from per-condition results (also used to rescore a saved
+    validation file under another measure: both measures are recorded per scene)."""
     m = lambda name, a, b: res[name][a][b]["mean"]
-    names = [k for k in res if m(k, "surrogate", "dependence") is not None and m(k, "closed_loop", "executed_wait") is not None]
-    rho = _spearman([m(k, "surrogate", "dependence") for k in names], [m(k, "closed_loop", "executed_wait") for k in names])
+    names = [k for k in res if m(k, "surrogate", MEASURE) is not None and m(k, "closed_loop", "executed_wait") is not None
+             and res[k]["closed_loop"]["executed_wait"]["n_scenes"] >= min_n]
+    rho = _spearman([m(k, "surrogate", MEASURE) for k in names], [m(k, "closed_loop", "executed_wait") for k in names])
     signs = {}
     for k in names:
         if k == "original":
             continue
         dc = paired(res["original"]["per_scene_closed_loop"], res[k]["per_scene_closed_loop"], "executed_wait")
-        ds = paired(res["original"]["per_scene_surrogate"], res[k]["per_scene_surrogate"], "dependence")
+        ds = paired(res["original"]["per_scene_surrogate"], res[k]["per_scene_surrogate"])
         decisive = dc["mean"] is not None and (dc["ci95"][0] > 0 or dc["ci95"][1] < 0)
         signs[k] = {"closed_loop_change": dc, "surrogate_change": ds, "decisive": decisive,
                     "agree": None if not decisive or ds["mean"] is None else bool(np.sign(ds["mean"]) == np.sign(dc["mean"]))}
-    ok = rho is not None and rho >= rho_min and all(v["agree"] for v in signs.values() if v["decisive"])
-    return {"probe": "g4s1_validation", "task": task, "policy": L.kind, "arm": arm, "phases": phases, "hold_s": seconds,
-            "scenes": len(sc), "conditions": list(conds), "spearman_surrogate_vs_closed_loop_wait": rho,
-            "rho_min": rho_min, "paired_changes": signs, "surrogate_validated": bool(ok), "by_condition": res}
+    ok = (rho is not None and rho >= rho_min and len(names) >= min_conditions
+          and all(v["agree"] for v in signs.values() if v["decisive"]))
+    return {"measure": MEASURE, "min_conditions": min_conditions, "min_closed_loop_scenes": min_n, "conditions_ranked": names,
+            "spearman_surrogate_vs_closed_loop_wait": rho, "rho_min": rho_min, "paired_changes": signs,
+            "surrogate_validated": bool(ok)}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["surrogate", "responses", "validate", "score", "verdict"])
+    ap.add_argument("what", choices=["surrogate", "responses", "validate", "rescore", "score", "verdict"])
     ap.add_argument("files", nargs="*", help="verdict: competence, isolation, validation and score result files")
     ap.add_argument("--task")
     ap.add_argument("--arm")
@@ -295,10 +307,20 @@ def main():
     ap.add_argument("--split", default="discovery")
     ap.add_argument("--units-from", default="G4S", help="protocol label of the cached unit edits (admit compose)")
     ap.add_argument("--work", help="lab dir holding the unit-edit cache (as admit --work); default next to --out")
+    ap.add_argument("--measure", default="dependence", choices=["dependence", "executed_wait"],
+                    help="surrogate measure: G4S.1 task-space dependence | G4S.1b branch joint-space executed waiting")
+    ap.add_argument("--min-n", type=int, default=0, help="validate: closed-loop scenes a condition needs to be ranked")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    global MEASURE
+    MEASURE = a.measure
     if a.what == "verdict":
         r = verdict(a.files)
+    elif a.what == "rescore":                     # a saved validation file, assessed under --measure / --min-n
+        v = json.load(open(a.files[0]))
+        r = {**{k: v[k] for k in ("probe", "task", "policy", "arm", "phases", "hold_s", "scenes", "conditions")},
+             "seeds_skipped": v.get("seeds_skipped", 0), "rescored_from": os.path.basename(a.files[0]),
+             **assess(v["by_condition"], min_n=a.min_n)}
     else:
         AD.PROTO = a.units_from
         L = LB.Lab(a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol="G4S.1")
@@ -311,7 +333,7 @@ def main():
         elif a.what == "score":
             r = score(L, a.task, a.arm, a.phases, a.seconds, a.composed, n=a.n, skip=a.skip)
         else:
-            r = validate(L, a.task, a.arm, a.phases, a.seconds, a.composed, a.n)
+            r = validate(L, a.task, a.arm, a.phases, a.seconds, a.composed, a.n, skip=a.skip, min_n=a.min_n)
     json.dump(r, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in r.items() if not k.startswith(("per_scene", "by_condition"))}, default=str)[:3000])
 
