@@ -836,3 +836,52 @@ Untargeted-direction inheritance has a paired median of +0.18: with the *other* 
 | exhaustive | no agent, dec L0 cross-attn value, rank_one | +0.375 [0.08, 0.63] (24 pairs) | +0.18 |
 
 Diagnostics running for the exhaustive edit, the same set as E05 and E09: drop events, negation, 4 random draws, dose, item 5.
+
+**Exhaustive-search edit diagnostics** (validation n = 50). These are diagnostics, so the acceptance stands.
+
+| Condition | Held drops | Held success | Sham success | Paired drop change |
+|---|---|---|---|---|
+| edit (scale 1.0) | 26 → 8 | 20 → 36 | 41 → 38 | −0.41 [−0.57, −0.23] |
+| scale 0.5 | 26 → 7 | 21 → 38 | 42 → 42 | −0.42 [−0.58, −0.27] |
+| scale 1.5 | 25 → 11 | 18 → 25 | 39 → 39 | −0.33 [−0.50, −0.17] |
+| negated | 23 → 37 | 20 → 4 | 40 → 37 | +0.33 [0.19, 0.50] |
+| random seed 0 | 25 → 37 | 20 → 7 | 41 → 24 | +0.28 |
+| random seed 1 | 26 → 36 | 21 → 7 | 42 → 31 | +0.22 |
+| random seed 2 | 24 → 36 | 20 → 8 | 41 → 30 | +0.28 |
+| random seed 3 | 25 → 32 | 20 → 12 | 41 → 40 | +0.16 |
+
+- **Direction specificity.** The effect is strongly direction-specific: every random same-spectrum edit of this tensor harms the task.
+- **Dose.** The dose curve is an inverted U. Half strength works at least as well with no sham cost; 1.5× is weaker.
+
+**Task-space metrics (item 5, pre-registered rule).** **The gain is flagged as explained by a stationary arm, under both the original rule and amendment 1.** E05 and E09 were not flagged.
+- **Held success:** 0.45 → 0.82 (+0.36 [0.18, 0.52]); drops 0.50 → 0.09.
+- **Stationarity after release:**
+  - The held receiver's stationary fraction after release rises by +0.21 [0.13, 0.29], above the 0.10 rule.
+  - Against the original sham (amendment 1) it rises by +0.13 [0.08, 0.18].
+  - The giver's also rises, by +0.07.
+- **Nominal:** success 0.84 → 0.76 (−0.08 [−0.18, 0.00]); time ratio 1.00.
+
+**Net assessment of the three accepted edits on this target:**
+- **Exhaustive edit.** It passes acceptance and the sealed test and is strongly direction-specific. But its gain comes with the receiver staying still after release, a broader untargeted waiting increase (+0.18) and a nominal dip. By the pre-registered mechanistic check it is not a clean coordination repair.
+- **E05** (agent, single tensor) remains the cleanest edit: largest final-test gain, no untargeted change, not explained, harmless random controls.
+- **Bearing on the localisation question.** These results temper the grid finding. Offline editability scoring found an edit that passes the behavioural gates, but not one that passes the mechanistic check.
+
+**G4S.1 right-arm validation** (carry_pot phase 0, 14 competent discovery scenes):
+
+| Condition | Task-space dependence | Branch joint waiting | Closed-loop waiting | Closed-loop scenes |
+|---|---|---|---|---|
+| original | 0.035 | 0.365 | 0.365 | 14 |
+| composed ×0.5 | 0.036 | 0.625 | 0.609 | 10 |
+| composed ×1.0 | 0.047 | 0.725 | 0.711 | 9 |
+| composed ×1.5 | 0.013 | 0.638 | 0.507 | 4 |
+| negated ×1.0 | 0.025 | 0.105 | 0.114 | 11 |
+| random ×1.0 | 0.066 | 0.197 | — | 0 |
+
+- **G4S.1 (task-space dependence):** ρ = 0.7, below 0.8, so **not validated**.
+- **G4S.1b (branch joint waiting):**
+  - **Result on this arm.** Under the pre-registered rescore (conditions with ≥ 8 scenes; 4 ranked), ρ = 1.0 and all three decisive paired changes agree in sign. It **passes on the right arm**. Its levels match the closed loop within 0.02 for every condition with ≥ 9 scenes.
+  - **Overall verdict.** Amendment 2 requires a pass on both independent tests, and the left fresh-seed test failed for lack of competent conditions. **G4S.1b is therefore not validated**, and that verdict is kept as registered.
+
+Observed (diagnostic, admits nothing):
+- **Offline direction wrong in closed loop.** On the right arm, the G4S composed edit, fitted to *suppress* by the offline objective, *raises* closed-loop waiting (0.36 → 0.71). Its negation lowers it (0.36 → 0.11, 11 scenes, decisive). The offline objective's direction is wrong in closed loop here, as it was on the left.
+- **Next registered step: G4S.2.** A suppression objective needs a behavioural fitting signal. G4S.2 (to be pre-registered) will fit coefficients from matched closed-loop finite differences directly. It needs no surrogate, at higher compute cost, as the owner's G4S.1 approval allows.
