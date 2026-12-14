@@ -37,3 +37,15 @@ def test_role_tools_arms():
     assert "localize" not in OR.role_tools("evaluator", "map")
     assert all("patch" not in OR.role_tools(r, "nopatch") for r in OR.ROLE_TOOLS)
     assert all(n in OR.SPECS for r in OR.ROLE_TOOLS for n in OR.role_tools(r, "map"))
+
+
+def test_representative_and_arms_from_table():
+    t1, t2, t3 = LB.COMPAT[:3]
+    rows = [_row(t1, "emmet", 0.2), _row(t1, "memit", 0.4, drift=0.2), _row(t2, "x", 0.05), _row(t3, "y", 0.9, drift=0.5)]
+    assert LZ.representative(rows, t1)[0]["operator"] == "emmet"
+    assert LZ.representative(rows, t2)[1] == "largest_constrained_gain" and LZ.representative(rows, t3) == (None, "none")
+    table = {t1: {"accept": False, "gain": 0.2}, t2: {"accept": True, "gain": 0.05}, t3: {"accept": None, "gain": None}}
+    r = LZ.arms_from_table(table, [(t2, 0.01, 0.0), (t1, 0.0, 0.0)])
+    assert r["deterministic_map"] == {"tensor": t2, "accept": True} and r["offline_gain"] == {"tensor": t1, "accept": False}
+    assert abs(r["matched_random_accept_rate"] - 1 / 3) < 1e-9 and r["map_rank_of_accepted"] == [1]
+    assert r["p_random_at_least_as_good"] == {"deterministic_map": 1 / 3, "offline_gain": 1.0}

@@ -1345,3 +1345,40 @@ E03 is monotonic in dose and costs nothing at sham.
 - **Rejected as coordination repair:** the exhaustive best pass, a stationary-arm solution.
 
 An evidence package (videos of seeds 300–305 for the edited and original models; all localisation and diagnostic results) is being built locally only, as for E03 and E05.
+
+### Controlled localisation comparison, part A: per-tensor table (pre-registered 2026-12-14, before any run)
+
+**Why.**
+- **Single draws.** The deterministic pick was accepted; the offline-gain best pass was rejected. Each is one draw, so neither separates location from luck.
+- **Flat map.** The map is nearly flat on this target: the top tensor scores selectivity 0.007, and most tensors are at about 0.
+
+**Target and grid.** ACT transfer_cube, left arm held, phase 2, C2 strengthen, G4.1. The combined grid: 17 compatible tensors × 5 operators × strengths 0.5–4 × k ∈ {3, 8}; 850 fits.
+
+**Table.**
+- **Representative:** for every tensor, the fit chosen by `pick`'s within-tensor rule (fixed 2026-12-13), now `localize.representative`. That is the screen-passing fit with the largest discovery gain, else the largest constrained gain, else none (counts as not accepted).
+- **Evaluation:** each representative is evaluated once (`localize pertensor`; offline, then closed loop if offline passes; development validation).
+- **Reuse:** the two representatives already evaluated by the arms run are reused, not refit: encoder L2 linear2 (the deterministic pick) and decoder L0 cross-attention value (the best pass).
+- **Pairs:** workers use copies of that run's calibration pairs.
+
+**Arms read from the table** (`localize.arms_from_table`).
+
+| Arm | Definition |
+|---|---|
+| Deterministic map | the top-scored tensor |
+| Offline gain | the tensor whose representative has the largest discovery gain |
+| Matched random localisation | a uniformly drawn tensor under the same within-tensor rule, same operators and strengths; its acceptance probability is exactly the table's acceptance rate |
+
+**Statistic.** p = P(random arm does at least as well as the arm): the acceptance rate if the arm was accepted, else 1.
+
+**Claim rules (fixed now).**
+- "Map selection beats matched random localisation" only if the map arm is accepted and p ≤ 0.10, i.e. at most 1 of the other 16 tensors is accepted.
+- Otherwise: "not distinguishable from random localisation on this target".
+- The same rule applies to the offline-gain arm.
+
+**Secondary (descriptive).**
+- Map ranks of the accepted tensors.
+- Mann-Whitney test of representative discovery gain, accepted vs rejected tensors. This is the direct test of the offline-versus-closed-loop discrepancy.
+
+**Sealed final test.** Accepted representatives other than the map pick get it once each; it is reported descriptively.
+
+**Part B: agent arms.** Agent with map and agent without map (harness v7, fresh sessions; the v7 5+5 series is the first replicate). These run when agentic investigation resumes after the prioritised π0.5 work. What autonomous reasoning adds beyond deterministic localisation is estimated as agent-with-map session acceptance against the deterministic map arm and against the table's matched-random rate. It is pre-registered separately before those sessions.

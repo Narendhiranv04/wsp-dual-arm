@@ -152,11 +152,37 @@ def pick(m, rows):
     if not sc:
         return None
     top = sc[0][0]
-    cand = [r for r in rows if r["tensor"] == top and "error" not in r]
+    sel, how = representative(rows, top)
+    return {"tensor": top, "scores": sc[:5], "selected": sel, "selection": how}
+
+
+def representative(rows, tensor):
+    """The within-tensor rule of `pick` (fixed 2026-12-13): the screen-passing fit with the largest discovery gain,
+    else the largest constrained gain, else none. Used for every tensor in the per-tensor table."""
+    cand = [r for r in rows if r["tensor"] == tensor and "error" not in r]
     pas = [r for r in cand if r["screen_pass"]]
     con = [r for r in cand if _constrained(r["discovery"])]
-    return {"tensor": top, "scores": sc[:5], "selected": max(pas or con, key=_gain, default=None),
-            "selection": "screen_pass" if pas else "largest_constrained_gain" if con else "none"}
+    return (max(pas or con, key=_gain, default=None),
+            "screen_pass" if pas else "largest_constrained_gain" if con else "none")
+
+
+def arms_from_table(table, scores):
+    """Controlled localisation comparison read off the per-tensor table (pre-registered 2026-12-14). table: {tensor:
+    {"accept": bool | None (no constrained fit = not accepted), "gain": discovery gain}}; scores: tensor_scores rows.
+    Deterministic map = the top-scored tensor; offline gain = the tensor with the largest representative gain;
+    matched random = a uniformly drawn tensor under the same within-tensor rule (exact: the table's acceptance rate),
+    with the probability that random localisation does at least as well as each deterministic arm."""
+    T = sorted(table)
+    acc = {t: bool(table[t].get("accept")) for t in T}
+    rate = sum(acc.values()) / len(T) if T else None
+    mp = next((t for t, *_ in scores if t in table), None)
+    og = max((t for t in T if table[t].get("gain") is not None), key=lambda t: table[t]["gain"], default=None)
+    arm = lambda t: {"tensor": t, "accept": acc.get(t)}
+    p = lambda t: None if t is None or rate is None else (rate if acc[t] else 1.0)
+    return {"n_tensors": len(T), "n_accepted": sum(acc.values()), "accepted": [t for t in T if acc[t]],
+            "deterministic_map": arm(mp), "offline_gain": arm(og), "matched_random_accept_rate": rate,
+            "p_random_at_least_as_good": {"deterministic_map": p(mp), "offline_gain": p(og)},
+            "map_rank_of_accepted": [i + 1 for i, (t, *_) in enumerate(scores) if acc.get(t)]}
 
 
 def best_pass(rows):
@@ -188,7 +214,9 @@ def evaluate_once(lab, row, closed_loop=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["map", "grid", "evaluate", "confirm"])
+    ap.add_argument("what", choices=["map", "grid", "evaluate", "confirm", "pertensor"])
+    ap.add_argument("--tensors", nargs="+", help="pertensor: the tensors this worker evaluates (default: all in the grid)")
+    ap.add_argument("--reuse", help="pertensor: an arms result whose already-evaluated representatives are reused")
     ap.add_argument("--task", default="aloha_transfer_cube")
     ap.add_argument("--phases", type=int, nargs="+", default=[2])
     ap.add_argument("--category", default="C2")
@@ -217,6 +245,22 @@ def main():
         res = {k: (evaluate_once(lab, r) if r else None) for k, r in sel.items()}
         json.dump(res, open(a.out, "w"), indent=1, default=str)
         print(json.dumps(res, default=str)[:3000])
+        return
+    if a.what == "pertensor":                     # every tensor's representative fit, evaluated once each
+        g, rows = json.load(open(a.grid)), json.load(open(a.grid + ".rows.json"))["rows"]
+        res = json.load(open(a.out)) if os.path.exists(a.out) else {}
+        prior = [v for v in (json.load(open(a.reuse)).values() if a.reuse else []) if v]
+        for t in a.tensors or sorted({r["tensor"] for r in rows}):
+            if t in res:
+                continue
+            rep, how = representative(rows, t)
+            fit = rep and {k: rep[k] for k in ("tensor", "operator", "strength", "k")}
+            old = next((v for v in prior if v.get("fit") == fit), None)
+            ev = old if old else (evaluate_once(lab, rep) if rep else None)
+            res[t] = {"selection": how, "fit": fit, "gain": rep and _gain(rep), "reused": bool(old),
+                      "accept": bool(((ev or {}).get("closed_loop") or {}).get("accept")), "evaluation": ev}
+            json.dump(res, open(a.out, "w"), indent=1, default=str)
+        print(json.dumps({t: (v["fit"], v["accept"]) for t, v in res.items()}, default=str)[:3000])
         return
     if a.what == "confirm":                       # sealed final test, once, for arms accepted on validation
         ev = json.load(open(a.grid))              # --grid: the arms.json written by `evaluate`
