@@ -234,6 +234,7 @@ def main(argv=None):
                 continue
             fa.write(f"{s}\n")
             fa.flush()
+            _STARTED.update(att=att, seed=s)
             ok, info, n_try = expert_check(E, env, args, s, tries=3 if a.reference else 1)
             if not ok and a.reference:   # the reference run found this seed eligible: a failure here is not the scene's
                 put({"seed": s, "eligible": False, "note": f"expert check failed {n_try} times on a reference-eligible seed"})
@@ -278,5 +279,26 @@ def main(argv=None):
     E.close_policy_client(client)
 
 
+_STARTED = {}   # the seed this client last started, for uncount_capture_failure
+
+
+def uncount_capture_failure(err, started=_STARTED):
+    """A policy-server CUDA-graph capture failure (intermittent, at the server's first call) is not the seed's: drop
+    that seed's last start from .attempts so it does not count toward MAX_TRIES. True if one was dropped."""
+    if "during capture" not in str(err) or not started.get("att") or not os.path.exists(started["att"]):
+        return False
+    lines = open(started["att"]).read().splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip() == str(started["seed"]):
+            del lines[i]
+            open(started["att"], "w").writelines(x + "\n" for x in lines)
+            return True
+    return False
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        uncount_capture_failure(e)
+        raise

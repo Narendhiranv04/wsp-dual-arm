@@ -204,6 +204,17 @@ def test_expert_check_retries_only_when_asked():
     assert ok and info == {"{A}": "bottle"} and k == 3
 
 
+def test_capture_failure_does_not_count_as_a_seed_start(tmp_path):
+    from wsp.robotwin_hold import uncount_capture_failure
+    att = tmp_path / "x.jsonl.attempts"
+    att.write_text("5\n6\n6\n")
+    st = {"att": str(att), "seed": 6}
+    assert not uncount_capture_failure(RuntimeError("render hung"), st) and att.read_text() == "5\n6\n6\n"
+    err = RuntimeError("Policy get_action failed: WsError: CUDA error: operation failed due to a previous error during capture")
+    assert uncount_capture_failure(err, st) and att.read_text() == "5\n6\n"
+    assert not uncount_capture_failure(err, {})
+
+
 def test_robotwin_pairs_seed_map_and_counterfactual_restores_state():
     import numpy as np
     from wsp import robotwin_pairs as RP

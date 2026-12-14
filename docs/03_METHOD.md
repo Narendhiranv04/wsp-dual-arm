@@ -1499,6 +1499,8 @@ Item-5 diagnostics of these three are not run: they are descriptive and not part
 - No measurement, scene definition or criterion changes.
 - Non-reference runs are unchanged, so competence screening keeps a single check.
 
+*Also infrastructure-only* (03:55): an intermittent policy-server failure at startup, during the CUDA-graph capture of `torch.compile(mode="max-autotune")`, no longer counts as one of a seed's 4 starts (`MAX_TRIES`). The client removes that start from `.attempts` before exiting. The server configuration is kept unchanged during the experiment.
+
 ### G4S.2 stage 1: place_dual_shoes π0.5 (pre-registered 2026-12-14, before any place_dual_shoes stage-1 measurement)
 
 **What it copies.** The pick_dual_bottles stage-1 protocol, unchanged: the run, the four criteria, the G4S thresholds and the ≥ 16 competent scenes.
