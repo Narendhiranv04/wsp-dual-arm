@@ -144,3 +144,13 @@ The hang and restart rates of both streams are compared with the single-stream r
 **Priority guard (2026-12-14).**
 - **Pause:** place_dual_shoes stage 1 runs on its own stream. It is paused when the pick_dual_bottles left-arm unit edits are cached, so that the left arm's G4S.2 stream fits under the GPU guard.
 - **Resume:** it resumes per seed when both pick_dual_bottles arms are done.
+
+**Three GPU workloads were unstable (2026-12-15 02:50).** In its first hour, the right-arm G4S.2 probe stream ran alongside the left compose and place_dual_shoes stage 1.
+- **Probe stream:** its policy server failed CUDA-graph capture 3 times (cuDNN `DEVICE_ALLOCATION_FAILED`, then `cudaErrorStreamCaptureInvalidated`). It also had 2 render stalls.
+- **Stage 1:** it was render-stalled about 90% of the time: about 7 watchdog restarts an hour, about 1 seed an hour, and seed 200115 skipped after 4 hangs. These stalls began before the probe stream started.
+
+**Rule (replaces the guard above):**
+- Stage 1 now waits until both pick_dual_bottles G4S.2 arms are done.
+- It then resumes each arm per seed, up to the registered 20 competent scenes, with a 60-start watchdog.
+- Its competent count at the pause: left 10 of 37 seeds, right 6 of 18.
+- Nothing is re-scored and no criterion changes.
