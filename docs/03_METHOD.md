@@ -1420,3 +1420,27 @@ The fix:
 - **Composes:** the two arms' composes run in parallel; they write separate per-arm caches.
 - **Memory:** the GPU guard (< 32 GB in use before each stream starts) is unchanged.
 - **Unchanged:** no other step, scene, threshold or rule.
+
+**Part A result: per-tensor table complete (2026-12-14; analysis as pre-registered, `pertensor_analysis.json`).**
+
+**Acceptance.**
+- **Accepted on development validation:** 4 of 17 tensors, encoder L0, L1, L2 and L3 linear2.
+- **Rejected:** all 13 other tensors. Four of them passed offline and failed in closed loop: the action head, decoder L0 cross-attention value, encoder L2 linear1 and encoder L3 linear1.
+
+**Primary.**
+- **Deterministic map arm:** encoder L2 linear2 is accepted. P(matched random does at least as well) = 4/17 = 0.24 > 0.10. By the pre-registered rule, **map selection is not distinguishable from matched random localisation on this target**.
+- **Offline-gain arm:** decoder L0 cross-attention value is rejected; p = 1.
+
+**Secondary.**
+- **Map ranks** of the accepted tensors are 1, 5, 6 and 10 of 17, so the map's selectivity ranking does not predict closed-loop acceptance. Its scores are nearly flat: 0.007 at the top, about 0 for most tensors.
+- **Offline gain** of the representatives, accepted vs rejected: Mann-Whitney p = 0.08 (accepted 0.10–0.17). Rejected representatives include the two largest gains, 0.24 and 0.15. One rejected value is a "no gain" sentinel that ranks lowest either way.
+  - Offline gain therefore separates closed-loop outcomes only weakly.
+  - The earlier discrepancy is reproduced under control: the best offline gain fails in closed loop, and a fit below the offline screen succeeds (encoder L0 linear2, 0.098).
+
+**Post-hoc observation (not a claim; a hypothesis to pre-register on another target).** Acceptance is perfectly separated by tensor type: every encoder feed-forward output (linear2) is accepted, and none of the 13 other tensors is. This matches where both clean agent edits sit (E03 encoder L0 linear2, E05 encoder L1 linear2). It suggests that, on this policy, what the localisation step must find is a site class, the residual-writing FFN outputs, rather than a particular layer.
+
+**Sealed final test (descriptive, once each).**
+- **Tested now:** the accepted representatives other than the map pick, using the exact validated checkpoints (sha256 checked by `confirm`): encoder L0 linear2 (EMMET s4), L1 linear2 (EMMET s4) and L3 linear2 (rank_one s4).
+- **Already tested:** the map pick, +0.32 [0.08, 0.56].
+
+**Implications for parts B and C.** The agent arms are compared with this table's matched-random rate of 0.24 per attempt.

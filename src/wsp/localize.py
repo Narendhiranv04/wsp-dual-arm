@@ -13,6 +13,7 @@ location and per operator. The deterministic-localisation pipeline picks the map
 advance (`pick`). Its selection is then evaluated on development validation exactly once.
 """
 import argparse
+import hashlib
 import json
 import os
 
@@ -281,6 +282,10 @@ def main():
             if v and (v.get("closed_loop") or {}).get("accept"):
                 f = v["fit"]                      # the EXACT validated artifact (a refit is not bit-reproducible)
                 ck = os.path.join(LB.ROOT, "models", "edited", f"g1_{a.task}_{a.lab}_{v['edit_id']}")
+                want = v["closed_loop"].get("edited_checkpoint_sha256")
+                if want and hashlib.sha256(open(os.path.join(ck, "model.safetensors"), "rb").read()).hexdigest() != want:
+                    res[k] = {"error": "checkpoint is not the validated artifact (sha256 mismatch); not tested"}
+                    continue
                 ed, _ = AD._checkpoint_edit(lab, a.task, ck)
                 eid = f"V_{v['edit_id']}"
                 lab.edits[eid] = {"tensors": ed, "operator": f["operator"], "where": f["tensor"],
