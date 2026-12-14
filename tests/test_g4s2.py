@@ -40,3 +40,29 @@ def test_select_smallest_passing_scale_with_offline_gates(tmp_path):
                                                  "1.5": str(tmp_path / "c.jsonl")}, off)
     assert r["required_change"] == -0.1                       # max(0.05, 0.25 x 0.4)
     assert r["selected_scale"] == "1.0" and not r["by_scale"]["1.5"]["pass"]   # 1.5 fails the drift gate
+
+
+def _fullrow(s, nom=True, steps=100, sham=1, held=1, ws=0.0, wh=0.5):
+    r = {"seed": s, "nominal_success": nom, "t0": 10, "steps": steps}
+    if nom:
+        r["replicates"] = [[sham, held, None]] * 3
+        r["partner_wait"] = [[ws, wh, None]] * 3
+    return r
+
+
+def test_confirm_accepts_reduction_and_flags_costs(tmp_path):
+    S = range(10)
+    _write(tmp_path / "ot.jsonl", [_fullrow(s) for s in S])
+    _write(tmp_path / "et.jsonl", [_fullrow(s, steps=104) for s in S])
+    _write(tmp_path / "er.jsonl", [{"seed": s, "held_wait": [0.2 + 0.01 * s] * 3} for s in S])
+    _write(tmp_path / "ou.jsonl", [_fullrow(s, wh=0.3) for s in S])
+    _write(tmp_path / "eu.jsonl", [_fullrow(s, wh=0.35) for s in S])
+    p = [str(tmp_path / f) for f in ("ot.jsonl", "et.jsonl", "er.jsonl", "ou.jsonl", "eu.jsonl")]
+    r = g4s2.confirm(*p)
+    assert r["scenes"] == 10 and r["accept"] and r["target_wait_change"]["median"] < -0.125
+    assert abs(r["nominal_time_ratio"] - 1.04) < 1e-9
+    _write(tmp_path / "et.jsonl", [_fullrow(s, nom=s > 1) for s in S])   # 2 edited nominal failures: success 0
+    r = g4s2.confirm(*p)
+    assert not r["checks"]["nominal_success"] and not r["checks"]["held_success"] and not r["accept"]
+    _write(tmp_path / "eu.jsonl", [_fullrow(s, wh=0.5) for s in S])     # untargeted waiting +0.2 > 0.10
+    assert not g4s2.confirm(*p)["checks"]["untargeted"]

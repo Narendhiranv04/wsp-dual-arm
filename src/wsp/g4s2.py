@@ -117,9 +117,73 @@ def select(orig_path, runs, offline, reduction_min=0.05, reduction_rel=0.25, dri
             "selected_scale": chosen}
 
 
+def _full(path):
+    """Full-mode hold rows (nominal + matched sham + held per replicate): {seed: row} over every row with a nominal."""
+    return {r["seed"]: r for r in map(json.loads, open(path)) if "nominal_success" in r}
+
+
+def _rep(r, i, what):
+    """Scene mean over replicates of item i (0 sham, 1 held) of `replicates` (success) or `partner_wait`; an edited
+    run whose own nominal failed (no replicates) scores success 0 and waiting None (conservative)."""
+    if r is None:
+        return None
+    if what == "replicates" and not r.get("replicates"):
+        return 0.0
+    return _mean([x[i] for x in r.get(what) or []])
+
+
+def _median_boot(x, n=2000, seed=0):
+    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], float)
+    if not len(x):
+        return {"median": None, "ci95": [None, None], "n_scenes": 0}
+    m = np.median(x[np.random.default_rng(seed).integers(0, len(x), (n, len(x)))], 1)
+    return {"median": round(float(np.median(x)), 4), "ci95": [round(float(np.percentile(m, 2.5)), 4),
+            round(float(np.percentile(m, 97.5)), 4)], "n_scenes": int(len(x))}
+
+
+def confirm(orig_t, edit_t, edit_ref, orig_u, edit_u, cfg=None):
+    """Closed-loop confirmation (G4S.2 step 5, G4S thresholds; fixed 2026-12-14 before any validation run).
+    Scenes = the original's competent scenes (nominal success with an onset) in orig_t.
+    - target: partner waiting in the target-held run, edited (held-only, ORIGINAL nominal and onset via --reference:
+      the selection metric) minus original; paired median <= -rel x original median and its CI upper < 0;
+    - preservation: held, sham and nominal success (edited full run, own onset) fall by <= 0.10 each (paired mean);
+      nominal time ratio (median over scenes both succeed) <= 1 + slowdown_max;
+    - untargeted (other arm held, full runs): paired median increase in partner waiting <= untargeted_increase_max."""
+    c = {"inheritance_reduction_rel": 0.25, "held_success_drop_max": 0.10, "sham_success_drop_max": 0.10,
+         "nominal_success_drop_max": 0.10, "nominal_slowdown_max": 0.10, "untargeted_increase_max": 0.10, **(cfg or {})}
+    o, e, er = _full(orig_t), _full(edit_t), _rows(edit_ref)
+    S = sorted(s for s, r in o.items() if r["nominal_success"] and r.get("replicates"))
+    ow = [_rep(o[s], 1, "partner_wait") for s in S]
+    d = [(_mean(er[s]["held_wait"]) - w) if s in er and w is not None and _mean(er[s]["held_wait"]) is not None
+         else None for s, w in zip(S, ow)]
+    base = _median_boot(ow)["median"]
+    tgt = _median_boot(d)
+    need = -c["inheritance_reduction_rel"] * max(base or 0.0, 0.0)
+    ch = lambda i: LB.boot([_rep(e.get(s), i, "replicates") - _rep(o[s], i, "replicates") for s in S])
+    nom = LB.boot([float(bool((e.get(s) or {}).get("nominal_success"))) - 1.0 for s in S])
+    both = [s for s in S if (e.get(s) or {}).get("nominal_success") and e[s].get("steps") and o[s].get("steps")]
+    tr = float(np.median([e[s]["steps"] / o[s]["steps"] for s in both])) if both else None
+    ou, eu = _full(orig_u), _full(edit_u)
+    U = sorted(s for s, r in ou.items() if r["nominal_success"] and r.get("replicates"))
+    du = _median_boot([(_rep(eu.get(s), 1, "partner_wait") - _rep(ou[s], 1, "partner_wait"))
+                       if _rep(eu.get(s), 1, "partner_wait") is not None and _rep(ou[s], 1, "partner_wait") is not None
+                       else None for s in U])
+    held, sham = ch(1), ch(0)
+    checks = {"target_reduction": tgt["median"] is not None and tgt["median"] <= need and tgt["ci95"][1] < 0,
+              "held_success": held["mean"] is not None and held["mean"] >= -c["held_success_drop_max"],
+              "sham_success": sham["mean"] is not None and sham["mean"] >= -c["sham_success_drop_max"],
+              "nominal_success": nom["mean"] is not None and nom["mean"] >= -c["nominal_success_drop_max"],
+              "nominal_time": tr is not None and tr <= 1 + c["nominal_slowdown_max"],
+              "untargeted": du["median"] is not None and du["median"] <= c["untargeted_increase_max"]}
+    return {"probe": "g4s2_confirm", "scenes": len(S), "original_median_wait": base, "required_median_change": round(need, 4),
+            "target_wait_change": tgt, "target_wait_change_mean": LB.boot(d), "held_success_change": held,
+            "sham_success_change": sham, "nominal_success_change": nom, "nominal_time_ratio": tr,
+            "untargeted_wait_change": du, "checks": checks, "accept": bool(all(checks.values())), "thresholds": c}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["probes", "responses", "fit", "select"])
+    ap.add_argument("what", choices=["probes", "responses", "fit", "select", "confirm"])
     ap.add_argument("--units", help="probes: the unit-edit npz of the G4S compose run")
     ap.add_argument("--eps", type=float, default=0.5)
     ap.add_argument("--ref", help="responses: original-model held-only reference run (jsonl); select: same scenes")
@@ -130,6 +194,9 @@ def main():
     ap.add_argument("--units-from", default="G4S")
     ap.add_argument("--runs", nargs="+", help="select: scale=jsonl ...")
     ap.add_argument("--fit", help="select: fit result (offline drift / protected per scale)")
+    ap.add_argument("--confirm-runs", nargs=5, metavar=("ORIG_T", "EDIT_T", "EDIT_REF", "ORIG_U", "EDIT_U"),
+                    help="confirm: original/edited full target-held runs, edited held-only reference run, original/"
+                         "edited full untargeted (other arm held) runs")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     if a.what == "probes":
@@ -147,6 +214,8 @@ def main():
         eds = AD._composed(L, a.task, a.arm, a.phases, tmp, scales)
         r["offline_heldout"] = {str(k): {x: meta["offline_heldout_discovery"].get(x) for x in
                                          ("normal_drift_rms", "protected_ratio", "scene_wait_gain")} for k, _, meta in eds}
+    elif a.what == "confirm":
+        r = confirm(*a.confirm_runs)
     else:
         runs = dict(x.split("=", 1) for x in a.runs)
         r = select(a.ref, runs, json.load(open(a.fit)).get("offline_heldout", {}))

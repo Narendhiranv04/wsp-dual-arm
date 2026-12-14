@@ -1463,3 +1463,28 @@ The fix:
 - Whether reasoning picks a cleaner edit within it; for example, E03 has a monotonic dose where the map pick's dose is an inverted U.
 
 Item-5 diagnostics of these three are not run: they are descriptive and not part of part A.
+
+**G4S.2 steps 5–6: confirmation implementation** (fixed 2026-12-14, before any validation run; `g4s2 confirm`; G4S `suppress_confirmation` thresholds).
+
+**Scenes.** The original model's first 20 competent validation scenes from 202000: nominal success with an "any"-trigger onset.
+
+**Runs** (3 replicates each, no oracle).
+- **Original:** full runs (nominal, matched sham, held) with the target arm held and with the other arm held. These are shared by the two arms.
+- **Edited:**
+  - full runs with each arm held, given 24 seeds so the original's scenes are covered;
+  - a held-only run that reuses the original's nominal runs and onsets. This is the selection metric.
+
+**Criteria.**
+
+| Check | Rule |
+|---|---|
+| Target | Paired median change in partner waiting (edited held-only vs original held) ≤ −0.25 × the original median, with bootstrap CI upper bound < 0 |
+| Preservation | Held, sham and nominal success (edited full run, its own onset; paired mean over scenes) each fall by ≤ 0.10 |
+| Nominal time | Median edited/original nominal steps ratio ≤ 1.10 |
+| Untargeted | Other arm held: paired median increase in partner waiting ≤ 0.10 |
+
+- **Edited nominal failures.** A scene whose edited nominal run fails scores 0 on held and sham success. This is conservative.
+- **Untargeted applied as a gate.** The G4S.2 text says the untargeted direction is "reported", while G4S applies this threshold. The stricter reading is adopted.
+- **Weight budget and invariance.** Per-tensor relative norms and the export invariance check (manifest) are reported.
+
+**Sealed final test** (from 209000). Run once, with the same runs and criteria, only if validation accepts.
