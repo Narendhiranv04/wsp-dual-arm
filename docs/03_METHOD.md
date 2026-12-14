@@ -1392,3 +1392,25 @@ The fix:
 - A budget refusal is recorded as `infra_error`, never as a rejection.
 - `arms_from_table` refuses an incomplete table.
 - Only the refused entries are re-evaluated, with the same rule and once each. No valid entry is re-run, and no analysis has been made.
+
+**E09 per-tensor attribution (diagnostic; complete 2026-12-14).** Exact artifact (sha256 f47dda88…); validation drop events; n = 43–46 held scenes; paired change in held drops; sham drops original → edited.
+
+| Variant | Tensors kept | Held drop change | Sham drops |
+|---|---|---|---|
+| only action head | action head | 0.00 [−0.14, 0.14] | 2 → 3 |
+| only decoder L0 linear2 | dec L0 linear2 | −0.24 [−0.39, −0.11] | 4 → 6 |
+| only encoder L0 linear2 | enc L0 linear2 | +0.02 [−0.09, 0.13] | 3 → 3 |
+| only encoder L1 linear2 | enc L1 linear2 | −0.18 [−0.31, −0.04] | 4 → 6 |
+| drop action head | other three | −0.30 [−0.46, −0.15] | 4 → 7 |
+| drop decoder L0 linear2 | other three | −0.14 [−0.25, −0.02] | 3 → 6 |
+| drop encoder L0 linear2 | other three | −0.28 [−0.44, −0.12] | 2 → 5 |
+| drop encoder L1 linear2 | other three | −0.31 [−0.47, −0.16] | 3 → 5 |
+
+**Where the effect sits.** E09's effect lies in **decoder L0 linear2**: on its own it gives most of the effect, and removing it halves the effect. **Encoder L1 linear2** adds a smaller effect that overlaps it: alone it gives −0.18, yet removing it changes nothing. The **action head** and **encoder L0 linear2** components are inert, so the edit at E03's site does nothing within E09.
+
+**Sham cost.** Every variant containing either active tensor shows a small, consistent rise in sham drops (+2 to +3 of about 45).
+
+**Status: E09 stays provisional.**
+- Its active part is located.
+- Its random-direction controls also reduced drops, and that non-specific share is not attributed to a tensor.
+- An edit restricted to decoder L0 linear2 would be a new edit, needing its own pre-registered evaluation; it is not a retrospective relabelling of E09.
