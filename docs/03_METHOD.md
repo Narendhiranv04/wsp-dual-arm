@@ -1235,3 +1235,13 @@ Both arms of π0.5 pick_dual_bottles therefore show a confirmed, physically unne
 - s3: 0.00.
 
 Dose and item 5 are pending.
+
+**G4S.2 stage 2, amendment 1** (2026-12-14). This is structural: it was made before any edit, response or outcome measurement.
+
+- **What we found.** The first calibration captures (seeds s200, s201, s203; 10–11 captures each) contain no phase-1 state. Under the registered grasp test (TCP within 3 cm and gripper closed), both arms register as grasping at the same capture: stages run 0 → 2 → 3.
+- **Where the stage-1 hold falls.** The hold onset ("any" trigger, gripper command closing; t0 ≈ 61) falls at the 0 → 2 boundary, just before the lift. The waiting measured over the hold window is therefore the partner's lift (phases 2–3).
+- **Change.**
+  - **Target phase:** 2 (both grasped, before lift) replaces 1.
+  - **Protected phases:** the lab scorer's default, all other captured phases, i.e. 0 and 3.
+  - **Category:** C1 throughout, unchanged.
+- **Unchanged:** everything else in stage 2, including scenes, ε, constraints, criteria and confirmation.
