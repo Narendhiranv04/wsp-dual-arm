@@ -1193,3 +1193,21 @@ If an arm selects a fit identical to one already evaluated, the earlier result s
 | exhaustive `best_pass` | rank_one, decoder L0 cross-attn value, strength 3 | 0.240 | 0.058 |
 
 The `best_pass` fit is the earlier validated exhaustive edit's tensor and operator at a higher strength. Each arm gets a validation closed loop, then the sealed final test only if accepted.
+
+**Arms on the combined grid: results** (each evaluated once; sealed final test only if accepted).
+
+| Arm | Fit | Offline (gain / drift / target ratio) | Closed-loop validation | Sealed final test |
+|---|---|---|---|---|
+| deterministic `pick` (map's top tensor) | rank_one, encoder L2 linear2, strength 4 | 0.171 / 0.012 / 0.80 | +0.31 [0.10, 0.52], 29 pairs; nominal 27 → 26; untargeted −0.04 → **accepted** | **+0.32 [0.08, 0.56]**, 25 pairs; nominal 19 → 18; time 1.00; untargeted −0.01 → **passed** |
+| exhaustive `best_pass` (largest offline gain) | rank_one, decoder L0 cross-attn value, strength 3 | 0.269 / 0.055 / 0.96 | +0.04 [−0.12, 0.19], 26 pairs → rejected | — |
+
+- **Artifact checks.** The validated artifact `g1_aloha_transfer_cube_lab_s34_E01_rank_one` (sha256 9056f26b…) is the one the final test loaded; reload invariance ok.
+- **Map-guided selection transfers to closed loop.** The no-agent arm that edits the map's top-ranked tensor produced an accepted edit that passed the sealed test.
+- **Largest offline gain does not.** The arm that maximises offline gain did not transfer. Its tensor is also where the earlier exhaustive edit was flagged as explained by a stationary arm.
+- **Revised view.** Across the grid, operator explains more offline variance than location. For closed-loop success, though, where to edit, as chosen by the activation-patching map, has so far mattered more than how much offline gain a fit shows.
+- **Tally of clean closed-loop accepts** on this target:
+  - E05: EMMET, encoder L1;
+  - E03: EMMET, encoder L0;
+  - this pick: rank_one, encoder L2.
+  
+  All are in the encoder's feed-forward outputs. The diagnostics for the pick (drop events, negation, random s0–s3, dose 0.5/1.5, item 5) run on the exact artifact. Whether it is clean depends on them.
