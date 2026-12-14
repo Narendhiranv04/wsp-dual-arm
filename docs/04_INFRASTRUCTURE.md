@@ -157,3 +157,18 @@ The hang and restart rates of both streams are compared with the single-stream r
 - The same rule applies to the composes: at most one RoboTwin stream while a compose runs.
   - The left compose is stopped once its unit-edit cache is written, as the right one was.
   - Both pre-registered allocation reports (reported, never used) are re-run from their caches after both G4S.2 arms and stage 1 are done.
+
+**Stall-cause test (2026-12-15 03:07–03:44).** The left compose was suspended with SIGSTOP; its state and memory were kept.
+- **Result:** the right-arm FD probe stream had 0 render stalls in 37 min, against 5–6 per hour with the compose running. A probe took 4.2 min, against 8–30 min.
+- **Compose is the cause:** GPU compute from a running compose makes SAPIEN camera readback (`get_rgb`) hang.
+- **Separate fault:** the policy server's CUDA-graph capture failure (cuDNN `DEVICE_ALLOCATION_FAILED`) also occurred with the GPU nearly empty. It is an intermittent startup fault, not memory pressure, and the watchdog clears it in about 1.5 min.
+
+**Rules:**
+- A compose never runs alongside a RoboTwin stream.
+- `g4s2 fit` (about 50 GB host RAM, for the calibration pairs) never runs alongside a compose, which holds about 57 GB even when suspended.
+
+**Serial schedule (schedS6, 03:50):**
+1. The right-arm FD probes finish with the compose suspended.
+2. The right driver is held after its last probe run, and a responses preview is computed from the same files.
+3. The left compose runs alone until its unit-edit cache is written.
+4. The right driver resumes (responses, fit, selection, and so on), and the left arm's G4S.2 starts.
