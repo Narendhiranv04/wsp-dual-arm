@@ -27,3 +27,18 @@ def test_site_columns_pair_major():
     per = steps * len(range(T)[PI.SITE_TOKENS])
     assert X.shape == (d, B * per)
     assert np.allclose(X[:, per:2 * per], full[1][:, PI.SITE_TOKENS].reshape(-1, d).T)
+
+
+def test_export_invariance_streams_and_detects(tmp_path):
+    import torch
+    from safetensors.torch import save_file
+    from wsp import robotwin_pi05 as RP
+    a = {"w": torch.zeros(3, 2), "b": torch.ones(2)}
+    d = np.full((3, 2), 0.25)
+    save_file(a, str(tmp_path / "a.safetensors"))
+    save_file({"w": a["w"] + torch.from_numpy(d).float(), "b": a["b"]}, str(tmp_path / "ok.safetensors"))
+    r = RP.invariance(str(tmp_path / "a.safetensors"), str(tmp_path / "ok.safetensors"), {"w": d})
+    assert r["changed"] == ["w"] and r["same_keys"] and r["max_delta_error"] < 1e-6 and len(r["sha256"]) == 64
+    save_file({"w": a["w"] + torch.from_numpy(d).float(), "b": a["b"] + 1}, str(tmp_path / "bad.safetensors"))
+    r = RP.invariance(str(tmp_path / "a.safetensors"), str(tmp_path / "bad.safetensors"), {"w": d})
+    assert r["changed"] == ["b", "w"]                     # a tensor outside the edit changed: invariance fails

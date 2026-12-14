@@ -132,7 +132,7 @@ The hang and restart rates of both streams are compared with the single-stream r
 **Rule:**
 - One π0.5 compose at a time.
 - A compose starts only with at least 70 GB of host RAM available.
-- An export (about 40 GB) waits for at least 48 GB available, one at a time.
+- An export waits for at least 30 GB available, one at a time. Its reload check now streams one tensor at a time with a chunked sha256, so its peak is about one model (13–26 GB); it was about 40 GB with two full reloads.
 
 **New order** (protocol unchanged; the unit-edit cache is the only compose output G4S.2 uses):
 1. The right compose runs until its unit-edit cache is written, then stops.
@@ -140,3 +140,7 @@ The hang and restart rates of both streams are compared with the single-stream r
 3. The right compose re-runs from its cache to produce its pre-registered allocation report.
 
 **Lost work:** about 3 h of left compute; no results.
+
+**Priority guard (2026-12-14).**
+- **Pause:** place_dual_shoes stage 1 runs on its own stream. It is paused when the pick_dual_bottles left-arm unit edits are cached, so that the left arm's G4S.2 stream fits under the GPU guard.
+- **Resume:** it resumes per seed when both pick_dual_bottles arms are done.

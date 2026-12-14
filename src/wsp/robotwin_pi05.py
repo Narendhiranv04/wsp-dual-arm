@@ -185,13 +185,37 @@ def replay_parity(lerobot_dir, pairs_dir, task, split="discovery"):
             "rel_rms_max": float(rel.max()), "per_sample": rows}
 
 
+def invariance(src, out, delta):
+    """Reload check of an exported edit, one tensor at a time (peak host RAM ~ the largest tensor, not 2 models):
+    which tensors differ from the source, the largest |out - src - delta| over edited tensors (fp64), their relative
+    norms, key-set equality, and the output file's sha256 (chunked)."""
+    import hashlib
+    import torch
+    from safetensors import safe_open
+    changed, err, rel = [], 0.0, {}
+    with safe_open(src, "pt") as fa, safe_open(out, "pt") as fb:
+        same = set(fa.keys()) == set(fb.keys())
+        for k in sorted(set(fa.keys()) & set(fb.keys())):
+            ta, tb = fa.get_tensor(k), fb.get_tensor(k)
+            if not torch.equal(ta, tb):
+                changed.append(k)
+            if k in delta:
+                d = torch.from_numpy(np.asarray(delta[k], np.float64))
+                err = max(err, float((tb.double() - ta.double() - d).abs().max()))
+                rel[k] = float(np.linalg.norm(delta[k]) / max(float(ta.double().norm()), 1e-12))
+    h = hashlib.sha256()
+    with open(out, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 24), b""):
+            h.update(chunk)
+    return {"changed": changed, "same_keys": same, "max_delta_error": err, "rel_norm": rel, "sha256": h.hexdigest()}
+
+
 def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="29999", coef_json=None):
     """Write a composed edit (compose result coefficients x cached unit edits x `scale`) into a copy of the served
     PyTorch conversion (tensor names = the lab's names without the leading 'model.'), as <out_root>/<step>/ with the
     served model's norm-stat assets, so openpi/XPolicyLab serve it unchanged. coef_json (a {"coefficients": {tensor:
     c}} file, e.g. one G4S.2 finite-difference probe or fit) replaces the compose coefficients. Then reload and check invariance: only
     the edited tensors differ, each by exactly its delta (fp32). Writes manifest.json. Nothing trains."""
-    import hashlib
     import torch
     from safetensors.torch import load_file, save_file
     c = json.load(open(coef_json))["coefficients"] if coef_json else json.load(open(compose_json))["linear_calibration"]["coefficients"]
@@ -209,18 +233,15 @@ def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="
     out = os.path.join(out_root, step)
     os.makedirs(out, exist_ok=True)
     save_file(sd, os.path.join(out, "model.safetensors"))
+    del sd                                   # host RAM: the check below streams one tensor at a time
     if not os.path.exists(os.path.join(out, "assets")):
         os.symlink(os.path.abspath(assets), os.path.join(out, "assets"))
-    a, b = load_file(os.path.join(src_pt, "model.safetensors")), load_file(os.path.join(out, "model.safetensors"))
-    changed = sorted(k for k in a if not torch.equal(a[k], b[k]))
-    err = max(float((b[k].double() - a[k].double() - torch.from_numpy(np.asarray(delta[k], np.float64))).abs().max())
-              for k in delta)
-    sha = hashlib.sha256(open(os.path.join(out, "model.safetensors"), "rb").read()).hexdigest()
+    inv = invariance(os.path.join(src_pt, "model.safetensors"), os.path.join(out, "model.safetensors"), delta)
     man = {"source": os.path.abspath(src_pt), "compose": compose_json and os.path.abspath(compose_json),
            "coefficients": coef_json and os.path.abspath(coef_json), "scale": float(scale),
-           "edited": sorted(delta), "changed": changed, "invariance_ok": changed == sorted(delta) and err < 1e-5,
-           "max_delta_error": err, "sha256": sha,
-           "rel_norm": {k: float(np.linalg.norm(delta[k]) / max(float(a[k].double().norm()), 1e-12)) for k in delta}}
+           "edited": sorted(delta), "changed": inv["changed"],
+           "invariance_ok": inv["changed"] == sorted(delta) and inv["same_keys"] and inv["max_delta_error"] < 1e-5,
+           "max_delta_error": inv["max_delta_error"], "sha256": inv["sha256"], "rel_norm": inv["rel_norm"]}
     json.dump(man, open(os.path.join(out_root, "manifest.json"), "w"), indent=1)
     return {k: man[k] for k in ("scale", "invariance_ok", "max_delta_error", "sha256")} | {"tensors": len(delta)}
 
