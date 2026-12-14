@@ -1444,3 +1444,22 @@ The fix:
 - **Already tested:** the map pick, +0.32 [0.08, 0.56].
 
 **Implications for parts B and C.** The agent arms are compared with this table's matched-random rate of 0.24 per attempt.
+
+**Part A: sealed final test of the other accepted representatives** (descriptive, once each, exact validated checkpoints). Every one passes.
+
+| Tensor (fit) | Held-success change | Pairs | Nominal successes | Untargeted | Nominal time |
+|---|---|---|---|---|---|
+| encoder L0 linear2 (EMMET s4) | +0.42 [0.17, 0.67] | 12 | 9 → 10 | −0.02 | 1.00 |
+| encoder L1 linear2 (EMMET s4) | +0.50 [0.08, 0.83] | 12 | 9 → 11 | +0.04 | 1.00 |
+| encoder L3 linear2 (rank_one s4) | +0.35 [0.09, 0.61] | 23 | 19 → 18 | −0.02 | 1.00 |
+| encoder L2 linear2 (map pick, earlier) | +0.32 [0.08, 0.56] | 25 | 19 → 18 | | |
+
+**All four accepted representatives replicate on the sealed test.** On this target, a strengthening edit at any encoder feed-forward output, made with the fixed within-tensor rule, survives the sealed test.
+
+**What the map adds over a random choice:** nothing here.
+
+**What remains open for the agent arms (part B) and for other targets:**
+- Whether reasoning picks the right site class.
+- Whether reasoning picks a cleaner edit within it; for example, E03 has a monotonic dose where the map pick's dose is an inverted U.
+
+Item-5 diagnostics of these three are not run: they are descriptive and not part of part A.
