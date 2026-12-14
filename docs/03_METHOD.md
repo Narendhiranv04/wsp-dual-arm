@@ -1255,7 +1255,7 @@ The classification is descriptive and states its reasons. It changes no acceptan
 | E05 (EMMET enc L1) | +0.55 [0.27, 0.82], 11 pairs | reverses | +0.09 / +0.02 / +0.02 / +0.02: no repair | — | not explained | **clean** |
 | E03 (EMMET enc L0) | +0.46 [0.23, 0.65], 26 pairs | reverses | −0.09 / −0.05 / +0.09 / −0.05 | monotonic, no sham cost | not explained | **clean** |
 | E09 (4 tensors) | +0.29 [0.04, 0.54], 24 pairs | reverses | −0.16 / −0.15 / 0.00 / −0.05: part of the effect is non-specific | plateau; ×1.5 costs sham 42 → 36 | not explained | **provisional**: per-tensor attribution running |
-| grid map pick (rank_one enc L2, s4) | +0.32 [0.08, 0.56], 25 pairs | reverses | −0.02 / +0.05 / +0.14 / 0.00 | ×0.5 −0.25, ×1 −0.29 | pending | **provisional** until item 5 |
+| grid map pick (rank_one enc L2, s4) | +0.32 [0.08, 0.56], 25 pairs | reverses | −0.02 / +0.05 / +0.14 / 0.00 | ×0.5 −0.25, ×1 −0.29, ×1.5 −0.04 [−0.24, 0.13]: inverted U | not explained | **clean on every registered diagnostic** (caveats below) |
 | exhaustive best pass (rank_one dec L0 cross-attn) | +0.375 [0.08, 0.63], 24 pairs | reverses | random edits harm the task (+0.16 to +0.28) | ×0.5 better than ×1 | **explained** by a stationary receiver after release (+0.21) | **rejected as coordination repair** (stationary-arm solution) |
 
 **Rejected in closed loop:**
@@ -1320,3 +1320,28 @@ The comparison also isolates what autonomous reasoning adds beyond deterministic
 - No strength passes selection: no edit.
 
 **Steps 5 and 6** (validation and sealed test) are scripted only after selection, using the thresholds already registered.
+
+**Grid map pick: diagnostics complete (2026-12-14).** Exact artifact (sha256 9056f26b…); validation; 45 held scenes (50 nominal).
+
+**Item 5.** No explanation is flagged: no slowdown (nominal time ratio 1.00), no stationary arm, no degraded progress, and amendment 1 is clean.
+
+**Held runs, original → edited:**
+- **Drops:** 0.49 → 0.18 (−0.31 [−0.47, −0.16]).
+- **Success:** 0.44 → 0.73 (+0.29 [0.13, 0.44]).
+- **Movement:** the held arm moves more after release (left path +0.17).
+- **Hand-off:** the arms come closer at contact (−0.03 m).
+- **Receiver:** barely more stationary after release (+0.03 [0.01, 0.05]), far below the flag.
+- **Timing:** release to success is slower, 2.11 vs 1.74 s (+0.36 [0.05, 0.70], 18 scenes), but the median stays under the degraded-progress threshold.
+
+**Caveats that set it apart from E03:**
+- The dose-response is an inverted U: at ×1.5 the effect is gone (−0.04 [−0.24, 0.13]).
+- Nominal success trends down, 0.84 → 0.76 (−0.08 [−0.18, 0.02]; sealed test nominal 19 → 18).
+
+E03 is monotonic in dose and costs nothing at sham.
+
+**Classification, three-way.**
+- **Clean:** E03, E05, and the grid map pick (narrow dose window).
+- **Provisional:** E09, which has a non-specific component; per-tensor attribution is running.
+- **Rejected as coordination repair:** the exhaustive best pass, a stationary-arm solution.
+
+An evidence package (videos of seeds 300–305 for the edited and original models; all localisation and diagnostic results) is being built locally only, as for E03 and E05.
