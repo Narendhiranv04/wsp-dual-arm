@@ -180,6 +180,30 @@ def test_robotwin_hold_layout_and_grasp_trigger():
     assert grasp_step(exe, lay) is None                                       # a gripper that never closes
 
 
+def test_expert_check_retries_only_when_asked():
+    from types import SimpleNamespace
+    from wsp.robotwin_hold import expert_check
+
+    class Env:                                       # planner fails on the first call, raises on the second, then succeeds
+        def __init__(self):
+            self.calls, self.plan_success = 0, False
+        def setup_demo(self, **kw):
+            self.calls += 1
+        def play_once(self):
+            if self.calls == 2:
+                raise RuntimeError("planner")
+            self.plan_success = self.calls >= 3
+            return {"{A}": "bottle"}
+        def check_success(self):
+            return True
+        def close_env(self):
+            pass
+    E = SimpleNamespace(safe_close_env=lambda env: None)
+    assert expert_check(E, Env(), {}, 1)[:1] == (False,) and expert_check(E, Env(), {}, 1)[2] == 1
+    ok, info, k = expert_check(E, Env(), {}, 1, tries=3)
+    assert ok and info == {"{A}": "bottle"} and k == 3
+
+
 def test_robotwin_pairs_seed_map_and_counterfactual_restores_state():
     import numpy as np
     from wsp import robotwin_pairs as RP

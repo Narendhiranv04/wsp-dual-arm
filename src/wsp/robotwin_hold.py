@@ -129,6 +129,24 @@ def _wait(run, nom, partner_slice, t0, n):
     return round(v, 4) if np.isfinite(v) else None
 
 
+def expert_check(E, env, args, seed, tries=1):
+    """Upstream expert check (seed eligibility): (ok, info, attempts used). With tries > 1 (seeds a reference run already
+    found eligible) a failure is retried, since the GPU planner can fail under load; info feeds the instruction."""
+    info = None
+    for k in range(1, tries + 1):
+        try:
+            env.setup_demo(now_ep_num=0, seed=seed, is_test=True, **args)
+            info = env.play_once()
+            ok = bool(env.plan_success and env.check_success())
+            env.close_env()
+        except Exception:
+            E.safe_close_env(env)
+            ok = False
+        if ok:
+            return True, info, k
+    return False, info, tries
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -216,14 +234,10 @@ def main(argv=None):
                 continue
             fa.write(f"{s}\n")
             fa.flush()
-            try:                                                   # upstream expert check (seed eligibility)
-                env.setup_demo(now_ep_num=0, seed=s, is_test=True, **args)
-                info = env.play_once()
-                ok = env.plan_success and env.check_success()
-                env.close_env()
-            except Exception:
-                E.safe_close_env(env)
-                ok = False
+            ok, info, n_try = expert_check(E, env, args, s, tries=3 if a.reference else 1)
+            if not ok and a.reference:   # the reference run found this seed eligible: a failure here is not the scene's
+                put({"seed": s, "eligible": False, "note": f"expert check failed {n_try} times on a reference-eligible seed"})
+                continue
             if not ok:
                 put({"seed": s, "eligible": False})
                 continue

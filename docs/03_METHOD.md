@@ -1489,6 +1489,16 @@ Item-5 diagnostics of these three are not run: they are descriptive and not part
 
 **Sealed final test** (from 209000). Run once, with the same runs and criteria, only if validation accepts.
 
+**Implementation correction: expert check in reference mode** (2026-12-15 03:15, during the right-arm FD probes, before `responses`).
+
+*Defect.* Runs with `--reference` (FD probes, selection, held-only) re-ran the upstream expert check on every reference scene. Any planner failure or exception was recorded as `"eligible": false`, which silently dropped a scene the reference had already found eligible. This happened twice under GPU load: seed 201007 in probe `layers.0.mlp.down_proj +0.5`, and seed 201003 in `layers.0.self_attn.o_proj −0.5`. Each of these two tensors' responses therefore uses 7 of the 8 reference scenes, since `responses` already pairs only scenes present in both probe runs.
+
+*Fix* (`robotwin_hold.expert_check`).
+- In reference mode, a failing check is retried up to 3 times.
+- If it still fails, the row is marked as an infrastructure failure: "expert check failed 3 times on a reference-eligible seed".
+- No measurement, scene definition or criterion changes.
+- Non-reference runs are unchanged, so competence screening keeps a single check.
+
 ### G4S.2 stage 1: place_dual_shoes π0.5 (pre-registered 2026-12-14, before any place_dual_shoes stage-1 measurement)
 
 **What it copies.** The pick_dual_bottles stage-1 protocol, unchanged: the run, the four criteria, the G4S thresholds and the ≥ 16 competent scenes.
