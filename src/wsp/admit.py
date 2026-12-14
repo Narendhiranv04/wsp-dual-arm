@@ -429,7 +429,14 @@ def _checkpoint_edit(L, task, path):
 def ablate(ed, mode, seed=0):
     """Ablation controls of a fixed edit (diagnostic): 'negate' flips its sign; 'random' keeps each tensor's singular
     values (so rank and Frobenius norm) but replaces its input and output singular vectors with random orthonormal ones;
-    'scale' multiplies it by `seed` (graded dose)."""
+    'scale' multiplies it by `seed` (graded dose); 'only' keeps just the tensor with index `seed` in sorted name order
+    and 'drop' removes it (per-tensor attribution of a multi-tensor edit)."""
+    if mode in ("only", "drop"):
+        names = sorted(ed)
+        if not 0 <= int(seed) < len(names):
+            raise SystemExit(f"tensor index {int(seed)} out of range: {names}")
+        keep = {names[int(seed)]} if mode == "only" else set(names) - {names[int(seed)]}
+        return {k: d for k, d in ed.items() if k in keep}
     if mode == "negate":
         return {k: -d for k, d in ed.items()}
     if mode == "scale":
@@ -455,7 +462,8 @@ def events(L, task, arm, phases, composed, strength, seconds, n=30, split="scree
     else:
         _, ed, meta = _composed(L, task, arm, phases, composed, [strength])[0]
     if ablation:
-        ed, meta = ablate(ed, *ablation), {**meta, "ablation": list(ablation)}
+        ed = ablate(ed, *ablation)
+        meta = {**meta, "ablation": list(ablation), "edited_tensors": sorted(ed)}
     hold, trig, rows = int(round(float(seconds) * L._hz(task))), f"stage:{min(int(x) for x in phases)}", {}
     import torch
 
@@ -485,7 +493,8 @@ def events(L, task, arm, phases, composed, strength, seconds, n=30, split="scree
     L.target = None
     rows = [r for r in rows.values() if "original" in r and "edited" in r]
     return {"probe": "events", "task": task, "arm": arm, "hold_s": seconds, "edit": meta["composed_from"],
-            "scale": strength, "split": split, "ablation": meta.get("ablation"), "drops": drop_summary(rows, arm), "rows": rows}
+            "scale": strength, "split": split, "ablation": meta.get("ablation"),
+            "edited_tensors": meta.get("edited_tensors"), "drops": drop_summary(rows, arm), "rows": rows}
 
 
 def _allocate(g, D, P, p0, drift_max=0.06, tol=0.2):
@@ -804,8 +813,9 @@ def main():
     ap.add_argument("--strengths", type=float, nargs="+", help="feasibility: diagnostic strength sweep of the same edits")
     ap.add_argument("--reuse", help="compose: re-score a first run's fixed edit (e.g. on fresh scenes)")
     ap.add_argument("--edited", help="events: a saved edited checkpoint dir (edit = its parameter differences)")
-    ap.add_argument("--ablate", choices=["negate", "random", "scale"], help="events: ablation control of the edit")
-    ap.add_argument("--ablate-seed", type=float, default=0, help="random: rng seed; scale: the factor")
+    ap.add_argument("--ablate", choices=["negate", "random", "scale", "only", "drop"],
+                    help="events: ablation control of the edit (only/drop: tensor index in sorted name order)")
+    ap.add_argument("--ablate-seed", type=float, default=0, help="random: rng seed; scale: the factor; only/drop: index")
     ap.add_argument("--split", default="screening", help="control/events: seed split (validation = confirmation)")
     ap.add_argument("--alphas", type=float, nargs="*", help="dose: partner waiting grid (empty: edited points only)")
     ap.add_argument("--composed", help="dose: compose result json whose edit (at scales --strengths) is run closed loop")

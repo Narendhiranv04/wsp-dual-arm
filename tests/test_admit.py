@@ -359,3 +359,11 @@ def test_robotwin_ground_truth_pick_dual_bottles_stages():
     assert RP.ground_truth(lifted, "pick_dual_bottles", z0)["stage"] == 3
     open_grip = env([0, 0, .5], [1, 0, .5], .9, .9, .5, .5)
     assert RP.ground_truth(open_grip, "pick_dual_bottles", z0)["stage"] == 0  # at the bottles but not closed
+
+
+def test_ablate_only_and_drop_attribute_tensors():
+    import numpy as np
+    from wsp.admit import ablate
+    ed = {"b": np.ones(2), "a": np.full(2, 2.0), "c": np.zeros(2)}
+    assert list(ablate(ed, "only", 0)) == ["a"]                     # sorted: a, b, c
+    assert sorted(ablate(ed, "drop", 1)) == ["a", "c"]
