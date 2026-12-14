@@ -1096,3 +1096,36 @@ Applies to each arm that passes stage 1: the left arm now, the right arm if it p
 - nominal preserved on the sealed test (19 → 20).
 
 With E05 (EMMET, `encoder.layers.1.linear2`), it places a clean C2 strengthening edit in the encoder's early feed-forward outputs. Two independent agent sessions found it, with different layers and the same operator.
+
+**v7 localisation series, final result (5 + 5, as pre-registered).**
+
+| Session | Candidates | Evaluated | Accepted | Best drift-passing offline gain |
+|---|---|---|---|---|
+| map-1 | 10 | 5 | E09 | 0.130 |
+| map-2 | 10 | 6 | — | none passed drift |
+| map-3 | 4 | 4 | — | 0.053 |
+| map-4 | 4 | 2 | — | 0.053 |
+| map-5 | 4 | 4 | E03 | 0.108 |
+| no-map-1 | 4 | 4 | — | 0.033 |
+| no-map-2 | 4 | 4 | — | 0.044 |
+| no-map-3 | 4 | 4 | — | 0.029 |
+| no-map-4 | 10 | 8 | — | 0.033 |
+| no-map-5 | 10 | 2 | — | 0.111 (E04, rejected in closed loop: −0.21) |
+
+**Results.**
+- **Primary:** map 2/5 sessions with an accepted edit, no-map 0/5; Fisher exact p = 0.44.
+- **Secondary:** best drift-passing gain, with a session that had none counted as 0; Mann-Whitney p = 0.40.
+- **Verdict:** **inconclusive**, as the pre-registered power statement anticipated.
+
+**Descriptive pattern (not a test).**
+- Both accepted v7 edits came from map sessions, and both edited the tensors the map ranks highest: the encoder layer-0/1 state-token sites.
+  - **E09:** multi-tensor, including encoder L0 and L1.
+  - **E03:** EMMET on encoder L0.
+- No no-map session edited encoder L0–L1 with EMMET. These sessions favoured the action head and decoder L0.
+- Across all harness versions on this target, the two cleanest edits are E05 and E03, both EMMET on encoder L0/L1 linear2.
+- E05 came from a patch-probe session, E03 from a map session. The deterministic grid (map-top-tensor `pick`) did not find them: it selected encoder L2 rank_one.
+
+**Reading for the owner's question** ("does localisation matter more than the operator?"):
+- **Not supported by a significant test.** The grid's variance decomposition split location and operator about equally (0.30 / 0.33).
+- **What the evidence does support:** every clean accepted edit sits at a location the per-layer patch-share probes rank first, with one operator family (EMMET), while the same budget elsewhere yields no clean edit.
+- **What would settle it:** a targeted test, EMMET at the map's top site against EMMET at other sites under a fixed protocol. It is not run here and would need its own registration.
