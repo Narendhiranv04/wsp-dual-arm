@@ -1296,3 +1296,27 @@ The comparison also isolates what autonomous reasoning adds beyond deterministic
 3. adaptive coordination.
 
 **Exclusions that stand.** DuoBench π0.5 is excluded on competence (0.24–0.32, below 0.40). This is unchanged and documented above.
+
+**G4S.2 stage 2: implementation of steps 3–4** (fixed 2026-12-14, before any response or selection run; no new choices beyond those listed).
+
+**Runs.** Every run uses `robotwin_hold --held-only --stop-at-release --trigger any`. Edited checkpoints come from `robotwin_pi05 export --coef` and are served unchanged.
+
+**Original model.** The unedited PyTorch conversion with the served norm-stat assets.
+
+**Step 3 runs (calibration scenes).**
+- **Reference:** the original model, 2 replicates on the first 8 competent calibration scenes. The two replicates give the noise floor.
+- **Probes:** each of the 2 × 22 probes runs 1 replicate. It reuses the reference's nominal runs and onsets on those scenes (`--reference`). A probe's (w₊ − w₋) and the floor's (w₁ − w₂) are therefore both single-run differences.
+
+**Step 4 runs (selection scenes).**
+- **Scenes:** the original runs 3 replicates on the first 20 competent scenes from 200200. These are split into scenes 1–10 (selection) and 11–20 (fresh). Each edited run reuses the original's nominal runs and onsets on its half.
+- **Order:** strengths run in increasing order and stop at the first pass, since `select` takes the smallest passing strength anyway.
+
+**Scheduling.**
+- **Streams:** the two arms run in parallel on two RoboTwin streams. This applies only if the stability trial recorded no device loss; otherwise they run one after the other.
+- **Screening:** the lower-priority screening probes pause and resume afterwards.
+
+**Stops (as pre-registered).**
+- No response above 2 × noise SE: stop.
+- No strength passes selection: no edit.
+
+**Steps 5 and 6** (validation and sealed test) are scripted only after selection, using the thresholds already registered.
