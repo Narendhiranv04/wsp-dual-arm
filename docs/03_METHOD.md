@@ -1509,3 +1509,34 @@ Item-5 diagnostics of these three are not run: they are descriptive and not part
 An arm passing all three goes to its own stage-2 registration, made before any fitting. Both arms are reported whatever the outcome.
 
 **Scheduling.** It runs now on a separate RoboTwin stream (GPU < 30 GB and ≥ 20 GB host RAM before it starts), while the pick_dual_bottles composes run. It must not delay pick_dual_bottles: that chain's GPU guard gives it priority when its streams start.
+
+### Controlled localisation comparison, part B: agent arms (pre-registered 2026-12-14, before any further agent session)
+
+**Purpose.** To measure what autonomous reasoning adds beyond deterministic localisation, on the part-A target, against part A's exact matched-random baseline.
+
+**Arms.** Harness v7, Qwen3.8-27B (local), with the brief, budgets, target and seeds of the v7 5 + 5 series.
+- **Agent with the causal map:** 5 new sessions, map-6 to map-10.
+- **Agent without the map:** 5 new sessions, no-map-6 to no-map-10.
+- **Order:** alternating, map first.
+- **Pooled totals:** with the existing series, 10 sessions per arm.
+- **Timing:** the sessions run when the Qwen server is restarted after the prioritised π0.5 RoboTwin work. It is never run alongside RoboTwin streams (GPU rule).
+
+**Matched-random baseline per session.**
+- **Budget:** a session has at most 2 closed-loop evaluations.
+- **Rate:** under part A's table, the chance that at least one of 2 distinct random tensors is accepted is 1 − (13/17)(12/16) = **0.426**. Each tensor uses the fixed within-tensor rule.
+- **Deterministic map arm:** accepted, at 1 evaluation.
+
+**Primary outcome.**
+- **Statistic:** sessions with an accepted edit per arm, pooled over 10 sessions per arm. A one-sided exact binomial test of each agent arm against 0.426 (H1: greater).
+- **Rule for the claim "reasoning adds beyond matched random localisation":** that arm's p ≤ 0.05.
+- **Map vs no-map:** compared by two-sided Fisher exact test.
+
+**Secondary outcomes (descriptive).**
+- The fraction of each arm's closed-loop candidates that sit at encoder linear2 (the part-A site class), against 4/17 = 0.24 for a random tensor.
+- Sealed-test pass of accepted edits.
+- Item-5 cleanliness of accepted edits.
+- Dose monotonicity of accepted edits.
+
+**Power, stated in advance.** At 10 sessions, an arm needs at least 8/10 accepted to reject 0.426 at 0.05 (P(X ≥ 8 | 0.426) = 0.019; 7/10 gives 0.077). A smaller advantage is reported as inconclusive.
+
+**Second model.** GPT-OSS-120B v3b sessions stay deferred (owner, 2026-12-14). When run, they follow this same design as a separate stratum.
