@@ -1021,3 +1021,41 @@ Any place_dual_shoes suppression work gets its own stage-1 registration (fresh s
 - **Status.** This is the first confirmed physically unnecessary dependence on π0.5: a C1 suppress target. The post-hoc finding replicated on fresh scenes.
 - **Next.** The right arm runs next. Stage 2 (the edit) will be pre-registered before any fitting.
 - **Scoring.** Scratch script, implementing exactly the criteria registered above.
+
+### G4S.2 stage 2: pick_dual_bottles π0.5 suppression edit (pre-registered 2026-12-14, before any stage-2 data)
+
+Applies to each arm that passes stage 1: the left arm now, the right arm if it passes. Forward passes, closed-form solves and served-model evaluation only.
+
+**1. Stages** (`robotwin_pairs.ground_truth`, extended before any capture).
+- **Grasp test per arm:** an arm has grasped when its TCP is within 3 cm of its own bottle's functional point (bottle1 for the left arm, bottle2 for the right) and its gripper is closed past half-open.
+- **Stage values:** 0 approach; 1 one arm grasped; 2 both grasped; 3 both bottles raised 3 cm.
+- **Categories:** all phases C1 (independent sub-tasks).
+- **Target phase:** 1, from the first grasp, which is where stage 1's "any" trigger holds. Protected phases: 0 and 2.
+
+**2. Unit directions** (`robotwin_pairs` → `robotwin_pi05 inputs` → `admit compose --protocol G4S`).
+- **Settings:** unchanged from G4S. 36 calibration scenes from RoboTwin seed 201000; the 22 lift_pot action-expert tensors.
+- **Purpose:** the per-tensor unit edits and the preservation constraint Q are used. Compose's own offline allocation is reported, never used (amendment 1 logic).
+
+**3. Closed-loop responses (the G4S.2 core).**
+- **Probes:** for each unit edit uᵢ and each sign, export θ ± ε·uᵢ (ε = 0.5, `robotwin_pi05 export`, invariance-checked) and serve it unchanged.
+- **Runs:** target-held episodes, hold at the "any" trigger, stopped at release, on the first 8 competent calibration scenes (from 201000).
+- **Response:** bᵢ = scene-mean (w₊ − w₋)/2ε, where w is the partner's executed waiting against the original model's nominal run.
+- **Noise floor:** the original model is run twice on the same scenes and its spread reported.
+- **Coefficients:** c = −Q⁻¹b/√(bᵀQ⁻¹b), with compose's drift and protected constraints unchanged.
+
+**4. Strength selection, then fresh replication.**
+- **Strengths:** s ∈ {0.5, 1, 1.5, 2} × c, exported and served.
+- **Selection:** held runs on discovery scenes 1–10 (first competent scenes from 200200, disjoint from stage 1), 3 replicates. The smallest s whose paired partner-waiting change is ≤ −max(0.05, 0.25 × baseline), with CI upper bound < 0, and with offline drift ≤ 0.06 and protected ratio 0.80–1.25.
+- **Fresh replication:** the same s, no refit, discovery scenes 11–20, same criterion.
+
+**5. Closed-loop confirmation** (validation: 20 competent scenes from 202000, 3 replicates; G4S thresholds).
+- **Target reduction:** held-run partner waiting is reduced (paired CI upper < 0).
+- **Preservation:** held, sham and nominal success each fall by no more than 0.10, with the nominal time ratio within the G4S slowdown limit.
+- **Untargeted direction** (other arm held) is reported.
+- **Weight budget and reload invariance** as G4S.
+- **Sealed final test:** run once (from 209000) only after validation passes.
+
+**Stop conditions.**
+- If stage 3 yields no response larger than its noise floor, the arm stops and this is reported.
+- If no strength passes selection, there is no edit.
+- Nothing is refitted after a failure without a new registration.
