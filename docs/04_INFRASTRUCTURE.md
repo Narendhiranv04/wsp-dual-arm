@@ -112,3 +112,17 @@ The watchdog restarts the server, and the run resumes from the per-episode cache
 openpi offers `pytorch_compile_mode: max-autotune-no-cudagraphs`. It is not switched during a running condition, because restarts would mix executors within one condition. If adopted for the next probes, a seed-level action-parity check (with vs without CUDA graphs) is run first and the change is recorded here.
 
 **RoboTwin π0.5 handover_mic hangs (2026-12-13).** From 13:15 the right-arm coordination probe hung after connecting to the policy server at most restarts (watchdog restarts every ~7 min); seeds that hang 4 starts are skipped as infrastructure exclusions. Pausing (SIGSTOP) the two concurrent ACT jobs for 10 min did not stop the restarts (one more at 14:10) while episodes kept completing, so GPU contention from the ACT lanes is not the cause. The probe progresses (19 → 21 seeds in 10 min); the jobs were resumed. The hang pattern matches the earlier, unexplained client readback hangs (OIDN hypothesis falsified), now on a 600-step task.
+
+**Resource decisions (owner, 2026-12-14).**
+- **Qwen3.8-27B server stopped.** It was idle once the agent sessions finished. It was stopped gracefully, freeing 21.7 GB (GPU 36.4 → 15.0 GB), to prioritise the π0.5 pick_dual_bottles stage 2.
+  - **Restart.** A restart script on the server reproduces the exact launch command (same GGUF, port, context, flash attention, seed, single slot).
+  - **Session state.** The server is stateless (no slot-save path). Agent session state lives in each session directory and resumes with `wsp.cli g1 --resume`.
+  - **When.** Restart it whenever agentic investigation is needed.
+- **GPT-OSS v3b sessions deferred**, not discarded, until the prioritised RoboTwin experiments finish. Neither the agentic contribution nor the localisation advantage is established yet.
+
+**Second RoboTwin stream: stability trial (2026-12-14).** The rule of one RoboTwin client at a time was precautionary. The device losses of 2026-12-12 happened at 47.8 of 48.9 GB in use. With the Qwen server stopped:
+- the pick_dual_bottles discovery captures run on a second server and client pair (port 6135), in parallel with the calibration captures;
+- a monitor stops the second stream at the first Vulkan device loss or exit 134 in either log;
+- the captures then fall back to running sequentially (they resume per seed).
+
+The hang and restart rates of both streams are compared with the single-stream rate before any further parallel RoboTwin use.

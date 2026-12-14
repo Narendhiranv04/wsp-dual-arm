@@ -1245,3 +1245,54 @@ Dose and item 5 are pending.
   - **Protected phases:** the lab scorer's default, all other captured phases, i.e. 0 and 3.
   - **Category:** C1 throughout, unchanged.
 - **Unchanged:** everything else in stage 2, including scenes, ε, constraints, criteria and confirmation.
+
+### Status of the accepted ACT strengthening edits (transfer_cube C2, 2026-12-14)
+
+The classification is descriptive and states its reasons. It changes no acceptance: every edit below passed or failed under its registered protocol.
+
+| Edit | Sealed test | Negation | Random draws (4) | Dose | Item 5 | Status |
+|---|---|---|---|---|---|---|
+| E05 (EMMET enc L1) | +0.55 [0.27, 0.82], 11 pairs | reverses | +0.09 / +0.02 / +0.02 / +0.02: no repair | — | not explained | **clean** |
+| E03 (EMMET enc L0) | +0.46 [0.23, 0.65], 26 pairs | reverses | −0.09 / −0.05 / +0.09 / −0.05 | monotonic, no sham cost | not explained | **clean** |
+| E09 (4 tensors) | +0.29 [0.04, 0.54], 24 pairs | reverses | −0.16 / −0.15 / 0.00 / −0.05: part of the effect is non-specific | plateau; ×1.5 costs sham 42 → 36 | not explained | **provisional**: per-tensor attribution running |
+| grid map pick (rank_one enc L2, s4) | +0.32 [0.08, 0.56], 25 pairs | reverses | −0.02 / +0.05 / +0.14 / 0.00 | ×0.5 −0.25, ×1 −0.29 | pending | **provisional** until item 5 |
+| exhaustive best pass (rank_one dec L0 cross-attn) | +0.375 [0.08, 0.63], 24 pairs | reverses | random edits harm the task (+0.16 to +0.28) | ×0.5 better than ×1 | **explained** by a stationary receiver after release (+0.21) | **rejected as coordination repair** (stationary-arm solution) |
+
+**Rejected in closed loop:**
+- E06: nominal 27 → 19;
+- no-map-5 E04: −0.21;
+- combined-grid best pass (rank_one dec L0 cross-attn, s3): +0.04.
+
+**E09 per-tensor attribution (queued 2026-12-14; diagnostic).** Drop events on validation (n = 50), on the exact artifact (sha256 f47dda88…):
+- **only:** E09 with just one of its four tensors kept;
+- **drop:** E09 with one tensor removed.
+
+Index order (sorted names): 0 action head, 1 decoder L0 linear2, 2 encoder L0 linear2, 3 encoder L1 linear2. This tests whether E09's specific part sits in the encoder components, where both clean edits are, and its non-specific part in the action head. The question is asked here; the attribution answers it.
+
+### Controlled localisation comparison (planned, owner directive 2026-12-14; to be pre-registered before it runs)
+
+**Why.**
+- **The gap.** Offline, the operator explains more variance than location. In closed loop, map-guided selection has transferred and offline-gain selection has not. That evidence is uncontrolled: different budgets, operators and strengths.
+- **Not concluded.** Location is not claimed to matter more until a matched comparison says so.
+
+**Arms, on the same target and budget:**
+1. agent with the causal map;
+2. agent without the map;
+3. deterministic map selection;
+4. offline-gain selection;
+5. matched random localisation: the same operator and strength family at randomly drawn compatible tensors.
+
+**Outcomes:**
+- **Primary:** closed-loop acceptance and sealed-test pass.
+- **Secondary:** item-5 cleanliness.
+
+The comparison also isolates what autonomous reasoning adds beyond deterministic localisation.
+
+**Timing.** It runs after the π0.5 pick_dual_bottles suppression work, with the Qwen server restarted and GPT-OSS v3b as a second agent model.
+
+**After a successful π0.5 suppression edit,** in order:
+1. cross-embodiment validation;
+2. composition of verified edits;
+3. adaptive coordination.
+
+**Exclusions that stand.** DuoBench π0.5 is excluded on competence (0.24–0.32, below 0.40). This is unchanged and documented above.
