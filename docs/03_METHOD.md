@@ -1155,3 +1155,41 @@ The grid's conclusion that location and operator explain about equal variance is
 If an arm selects a fit identical to one already evaluated, the earlier result stands and is not re-run. Otherwise it is evaluated once (validation closed loop) and, only if accepted, gets the sealed final test on the exact artifact.
 
 **Not tested.** E03's non-default protect tolerance (0.25) and ridge (1.0). The extension changes only the strength range.
+
+**Grid strength extension result** (850 fits: 510 original plus 340 new; 180 produced no weight change and are recorded as errors).
+
+| Table | η² location | η² operator | η² interaction | Screen passes |
+|---|---|---|---|---|
+| strengths 0.5–2 (original) | 0.30 | 0.33 | 0.36 | 9 |
+| strengths 0.5–4 (combined) | 0.22 | **0.46** | 0.32 | 36 (27 new) |
+
+- **Operators.** Passes by operator: rank_one 30, EMMET 6, none for AlphaEdit, MEMIT or protected contrast. Rank_one passes at 8 of 17 tensors.
+- **Locations.** Passes by tensor:
+
+| Tensor | Passes |
+|---|---|
+| action head | 7 |
+| encoder L2 linear2 | 6 |
+| decoder L0 linear1 | 4 |
+| decoder L0 cross-attn value | 4 |
+| encoder L1 linear2 | 4 |
+| encoder L3 linear1 | 4 |
+| encoder L3 linear2 | 4 |
+| encoder L2 linear1 | 2 |
+| encoder L1 linear1 | 1 |
+
+  No attention-value tensor in the encoder passes, and neither does any encoder L0 tensor.
+- **EMMET at E05's site** (encoder L1 linear2) passes from strength 3 (gain 0.123 at strength 3, 0.148 at strength 4; drift ≤ 0.03).
+- **EMMET at E03's site** (encoder L0 linear2) stays just under the screen at grid defaults (0.098 at strength 4). E03's own non-default settings (k 2, protect tolerance 0.25, ridge 1.0) gave 0.108.
+- **Strength dependence.** Offline gain rises roughly with strength at most feed-forward sites, so the screen mostly measures strength there.
+
+**Reading.** Widening the strength range moves variance from location to operator: the operator choice, rank_one or EMMET, matters most. The owner's hypothesis that localisation matters more than the operator is not supported by the offline grid. Offline passes are a weak proxy, though: the earlier best-pass edit and E06 passed offline and then failed or were explained in closed loop. The closed-loop arms decide.
+
+**Arms on the combined table** (unchanged rules; both selections are new fits, evaluated once):
+
+| Arm | Selected fit | Gain | Drift |
+|---|---|---|---|
+| deterministic `pick` | rank_one, encoder L2 linear2, strength 4 | 0.154 | 0.015 |
+| exhaustive `best_pass` | rank_one, decoder L0 cross-attn value, strength 3 | 0.240 | 0.058 |
+
+The `best_pass` fit is the earlier validated exhaustive edit's tensor and operator at a higher strength. Each arm gets a validation closed loop, then the sealed final test only if accepted.
