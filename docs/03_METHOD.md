@@ -1059,3 +1059,40 @@ Applies to each arm that passes stage 1: the left arm now, the right arm if it p
 - If stage 3 yields no response larger than its noise floor, the arm stops and this is reported.
 - If no strength passes selection, there is no edit.
 - Nothing is refitted after a failure without a new registration.
+
+**E03 (v7 map-5) diagnostics.** Run on the exact validated artifact (sha256 checked first); validation split, 42–46 paired competent scenes per condition. Diagnostics only: nothing selected or refitted.
+
+| Condition | Held drops | Held success | Sham success | Paired drop change |
+|---|---|---|---|---|
+| E03 (×1.0) | 27 → 9 | 21 → 40 | 42 → 40 | −0.39 [−0.54, −0.24] |
+| ×0.5 | 27 → 16 | 21 → 32 | 42 → 41 | −0.24 [−0.37, −0.11] |
+| ×1.5 | 24 → 6 | 21 → 40 | 41 → 40 | −0.42 [−0.56, −0.28] |
+| negated | 24 → 38 | 20 → 4 | 40 → 39 | +0.33 [0.19, 0.50] |
+| random s0 | 26 → 22 | 21 → 24 | 42 → 41 | −0.09 [−0.18, −0.02] |
+| random s1 | 25 → 23 | 21 → 23 | 42 → 41 | −0.05 [−0.11, 0.00] |
+| random s2 | 24 → 28 | 20 → 16 | 41 → 39 | +0.09 [0.00, 0.21] |
+| random s3 | 25 → 23 | 20 → 20 | 41 → 40 | −0.05 [−0.18, 0.07] |
+
+- **Direction.** The effect is direction-specific: negation reverses it, while random same-spectrum edits stay within ±0.09 and leave the sham intact.
+- **Dose.** The dose curve rises monotonically and saturates, with no sham cost at any scale.
+
+**Task-space metrics (item 5, pre-registered rule): not explained.**
+
+| Measure | Original → edited | Paired change |
+|---|---|---|
+| Held success | 0.46 → 0.87 | +0.41 [0.26, 0.57] |
+| Held drops | 0.48 → 0.07 | −0.41 |
+| Nominal success | 0.84 → 0.80 | −0.04 [−0.10, 0.00] |
+| Sham success | 0.91 → 0.87 | −0.04 |
+
+- **Rule checks.** Every flag is false: slowdown (nominal time ratio 1.00), stationary arm, degraded progress, and amendment 1.
+- **The receiver is *less* stationary after release** in held runs: −0.11 [−0.19, −0.02]. This is the opposite of the exhaustive-search edit (+0.21).
+- **Faster completion.** Median release-to-success is 1.35 s for edited-held runs, against 1.74 s for original shams.
+
+**Assessment.** E03 is the strongest clean edit on this target:
+- largest sealed-test gain on the most pairs: +0.46 [0.23, 0.65], 26 pairs;
+- single tensor, harmless random controls, monotonic dose;
+- not explained by task-space artefacts;
+- nominal preserved on the sealed test (19 → 20).
+
+With E05 (EMMET, `encoder.layers.1.linear2`), it places a clean C2 strengthening edit in the encoder's early feed-forward outputs. Two independent agent sessions found it, with different layers and the same operator.
