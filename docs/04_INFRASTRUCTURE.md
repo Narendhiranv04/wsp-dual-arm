@@ -154,3 +154,6 @@ The hang and restart rates of both streams are compared with the single-stream r
 - It then resumes each arm per seed, up to the registered 20 competent scenes, with a 60-start watchdog.
 - Its competent count at the pause: left 10 of 37 seeds, right 6 of 18.
 - Nothing is re-scored and no criterion changes.
+- The same rule applies to the composes: at most one RoboTwin stream while a compose runs.
+  - The left compose is stopped once its unit-edit cache is written, as the right one was.
+  - Both pre-registered allocation reports (reported, never used) are re-run from their caches after both G4S.2 arms and stage 1 are done.
