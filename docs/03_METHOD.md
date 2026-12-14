@@ -1211,3 +1211,27 @@ The `best_pass` fit is the earlier validated exhaustive edit's tensor and operat
   - this pick: rank_one, encoder L2.
   
   All are in the encoder's feed-forward outputs. The diagnostics for the pick (drop events, negation, random s0–s3, dose 0.5/1.5, item 5) run on the exact artifact. Whether it is clean depends on them.
+
+**G4S.2 stage 1, pick_dual_bottles, right arm held: passes all criteria.** 20 fresh competent scenes; 3 replicates.
+
+| Condition | Success | Partner waiting |
+|---|---|---|
+| sham | 0.98 | 0.00 |
+| held | 1.00 | 0.26 |
+| both-held oracle | 0.98 | 1.00 |
+| on-schedule replay | 0.98 | 0.00 |
+
+| Criterion | Value | Result |
+|---|---|---|
+| Dependence (held − sham partner waiting) | +0.26 [0.18, 0.34] | pass |
+| Necessity (on-schedule / sham success) | 1.00 [0.95, 1.05] | pass |
+| Replay fidelity (on-schedule partner waiting) | 0.00 | pass |
+
+Both arms of π0.5 pick_dual_bottles therefore show a confirmed, physically unnecessary inter-arm dependence (C1). Stage 2 applies to both arms. Its pair captures, which serve both arms, are running.
+
+**Grid-pick edit diagnostics (in progress).** The remaining random controls stay small:
+- s1: +0.05 [−0.09, 0.21];
+- s2: +0.14 [0.00, 0.28];
+- s3: 0.00.
+
+Dose and item 5 are pending.
