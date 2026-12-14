@@ -335,6 +335,8 @@ def test_robotwin_on_schedule_hold_tracks_nominal_partner_increments():
     assert np.allclose(x[4:7, :2], x[3, :2])                                 # held arm frozen over the window
     assert np.allclose(np.diff(x[3:7, 2:], axis=0), 10.0)                    # partner on the nominal schedule
     assert r["released"] == 7 and np.allclose(x[7], 7.0)                     # replan on release
+    s = episode(E, env, {}, None, "t", 0, "", lay, hold=(("left",), 4, 3), stop_at_release=True)
+    assert s["released"] == 7 and len(s["exec"]) == 7 and s["success"] is None   # hold window only, then stop
 
 
 def test_robotwin_ground_truth_pick_dual_bottles_stages():

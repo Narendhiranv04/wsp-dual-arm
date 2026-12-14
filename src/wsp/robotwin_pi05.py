@@ -185,15 +185,16 @@ def replay_parity(lerobot_dir, pairs_dir, task, split="discovery"):
             "rel_rms_max": float(rel.max()), "per_sample": rows}
 
 
-def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="29999"):
+def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="29999", coef_json=None):
     """Write a composed edit (compose result coefficients x cached unit edits x `scale`) into a copy of the served
     PyTorch conversion (tensor names = the lab's names without the leading 'model.'), as <out_root>/<step>/ with the
-    served model's norm-stat assets, so openpi/XPolicyLab serve it unchanged. Then reload and check invariance: only
+    served model's norm-stat assets, so openpi/XPolicyLab serve it unchanged. coef_json (a {"coefficients": {tensor:
+    c}} file, e.g. one G4S.2 finite-difference probe or fit) replaces the compose coefficients. Then reload and check invariance: only
     the edited tensors differ, each by exactly its delta (fp32). Writes manifest.json. Nothing trains."""
     import hashlib
     import torch
     from safetensors.torch import load_file, save_file
-    c = json.load(open(compose_json))["linear_calibration"]["coefficients"]
+    c = json.load(open(coef_json))["coefficients"] if coef_json else json.load(open(compose_json))["linear_calibration"]["coefficients"]
     z = np.load(units_npz, allow_pickle=True)
     pn = json.loads(str(z["meta"]))["pnames"]
     delta = {}
@@ -215,7 +216,8 @@ def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="
     err = max(float((b[k].double() - a[k].double() - torch.from_numpy(np.asarray(delta[k], np.float64))).abs().max())
               for k in delta)
     sha = hashlib.sha256(open(os.path.join(out, "model.safetensors"), "rb").read()).hexdigest()
-    man = {"source": os.path.abspath(src_pt), "compose": os.path.abspath(compose_json), "scale": float(scale),
+    man = {"source": os.path.abspath(src_pt), "compose": compose_json and os.path.abspath(compose_json),
+           "coefficients": coef_json and os.path.abspath(coef_json), "scale": float(scale),
            "edited": sorted(delta), "changed": changed, "invariance_ok": changed == sorted(delta) and err < 1e-5,
            "max_delta_error": err, "sha256": sha,
            "rel_norm": {k: float(np.linalg.norm(delta[k]) / max(float(a[k].double().norm()), 1e-12)) for k in delta}}
@@ -228,6 +230,7 @@ def main(argv=None):
     p.add_argument("mode", choices=["forward", "parity", "inputs", "replay-parity", "export"])
     p.add_argument("--compose", help="export: compose result json")
     p.add_argument("--units", help="export: cached unit-edit npz of that compose run")
+    p.add_argument("--coef", help="export: {\"coefficients\": {tensor: c}} json used instead of --compose's")
     p.add_argument("--scale", type=float, default=1.0)
     p.add_argument("--assets", help="export: the served checkpoint's assets dir (norm stats)")
     p.add_argument("--ckpt", required=True)
@@ -240,7 +243,7 @@ def main(argv=None):
     p.add_argument("--xpl-root", help="inputs: RoboTwin checkout containing XPolicyLab")
     a = p.parse_args(argv)
     if a.mode == "export":                # --ckpt = served PyTorch conversion dir, --out = edited checkpoint root
-        res = export_edit(a.compose, a.units, a.scale, a.ckpt, a.out, a.assets)
+        res = export_edit(a.compose, a.units, a.scale, a.ckpt, a.out, a.assets, coef_json=a.coef)
     elif a.mode == "inputs":
         res = inputs(a.ckpt, a.src, a.out, a.task, a.split, xpl_root=a.xpl_root)
     elif a.mode == "replay-parity":       # --ckpt = the format-converted LeRobot checkpoint, --out = the pairs dir

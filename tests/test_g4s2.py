@@ -1,0 +1,42 @@
+import json
+
+import numpy as np
+
+from wsp import g4s2
+
+
+def _write(path, rows):
+    with open(path, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+
+def test_probes_write_both_signs(tmp_path):
+    npz = tmp_path / "u.npz"
+    np.savez(npz, a=np.ones(2), b=np.ones(2), meta=json.dumps({"pnames": {"a": "m.a", "b": "m.b"}}))
+    assert g4s2.probes(str(npz), 0.5, str(tmp_path / "p")) == ["a", "b"]
+    assert json.load(open(tmp_path / "p" / "a_m.json"))["coefficients"] == {"a": -0.5}
+
+
+def test_responses_pair_scenes_and_noise_floor(tmp_path):
+    _write(tmp_path / "ref.jsonl", [{"seed": s, "held_wait": [0.3 + 0.01 * s, 0.3 - 0.01 * s]} for s in range(4)])
+    fd = tmp_path / "fd"
+    fd.mkdir()
+    _write(fd / "t_p.jsonl", [{"seed": s, "held_wait": [0.4]} for s in range(4)])
+    _write(fd / "t_m.jsonl", [{"seed": s, "held_wait": [0.2]} for s in range(3)])   # seed 3 missing: unpaired
+    r = g4s2.responses(str(tmp_path / "ref.jsonl"), str(fd), 0.5)
+    assert r["per_tensor"]["t"]["mean"] == 0.2 and r["per_tensor"]["t"]["n_scenes"] == 3   # (0.4-0.2)/(2*0.5)
+    assert r["noise_floor_se"] > 0 and r["above_noise"] is True
+
+
+def test_select_smallest_passing_scale_with_offline_gates(tmp_path):
+    _write(tmp_path / "o.jsonl", [{"seed": s, "held_wait": [0.4]} for s in range(6)])
+    _write(tmp_path / "a.jsonl", [{"seed": s, "held_wait": [0.38]} for s in range(6)])     # -0.02: too small
+    _write(tmp_path / "b.jsonl", [{"seed": s, "held_wait": [0.2 + 0.01 * s]} for s in range(6)])
+    _write(tmp_path / "c.jsonl", [{"seed": s, "held_wait": [0.1]} for s in range(6)])
+    off = {"0.5": {"normal_drift_rms": 0.01, "protected_ratio": 1.0}, "1.0": {"normal_drift_rms": 0.02, "protected_ratio": 1.0},
+           "1.5": {"normal_drift_rms": 0.09, "protected_ratio": 1.0}}
+    r = g4s2.select(str(tmp_path / "o.jsonl"), {"0.5": str(tmp_path / "a.jsonl"), "1.0": str(tmp_path / "b.jsonl"),
+                                                 "1.5": str(tmp_path / "c.jsonl")}, off)
+    assert r["required_change"] == -0.1                       # max(0.05, 0.25 x 0.4)
+    assert r["selected_scale"] == "1.0" and not r["by_scale"]["1.5"]["pass"]   # 1.5 fails the drift gate

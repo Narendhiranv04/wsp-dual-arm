@@ -55,11 +55,12 @@ def grasp_step(exe, lay, frac=0.2, which="both"):
 
 
 def episode(E, env, args, client, task, seed, instruction, lay, hold=None, replan_at=None, action_type="joint",
-            track=None):
+            track=None, stop_at_release=False):
     """One closed-loop episode. hold = (arms, t0, n) or (arms, t0, n, alpha): `arms` frozen for n steps from t0; with
     alpha, every other arm executes only (1 - alpha) of each planned command increment meanwhile (partial waiting dose:
     0 = plain hold, 1 = physical oracle). track = the nominal run's executed commands: during the hold every other arm
     executes the nominal run's command increments instead of the policy's (partner on schedule: the necessity replay).
+    stop_at_release: end the episode at the release step (only the hold window is scored; success is then None).
     Returns success, executed commands, release step."""
     env.setup_demo(now_ep_num=0, seed=seed, is_test=True, **args)
     env.set_instruction(instruction=instruction)
@@ -101,11 +102,12 @@ def episode(E, env, args, client, task, seed, instruction, lay, hold=None, repla
                 break
             obs = env.get_obs()
             E.call_policy_update_obs(client, xpl(obs))
-        if succ:
+        if succ or (stop_at_release and released is not None):
             break
     E.notify_trial_end(client, task, seed, succ)
     E.safe_close_env(env)
-    return {"success": bool(succ), "exec": np.array(exe), "released": released, "steps": t}
+    stopped = stop_at_release and released is not None and not succ
+    return {"success": None if stopped else bool(succ), "exec": np.array(exe), "released": released, "steps": t}
 
 
 def executed_wait(held, ref, partner_slice, t0, n):
@@ -144,6 +146,10 @@ def main(argv=None):
     ap.add_argument("--alphas", type=float, nargs="+", help="dose mode: held runs with partner waiting alpha (no sham/oracle)")
     ap.add_argument("--on-schedule", action="store_true", help="add the necessity replay: held arm frozen, partner on "
                     "the nominal run's command increments (4th entry of each replicate)")
+    ap.add_argument("--held-only", action="store_true", help="only held runs per seed (G4S.2 responses; no sham/oracle)")
+    ap.add_argument("--stop-at-release", action="store_true", help="end held runs at release (hold window only)")
+    ap.add_argument("--reference", help="earlier run (jsonl + .partial) whose ORIGINAL-model nominal runs and t0 are "
+                    "reused for its competent seeds: same scenes, same onset and same waiting reference across edits")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
     a = ap.parse_args(argv)
     faulthandler.register(__import__("signal").SIGUSR1, all_threads=True)   # stall diagnosis: kill -USR1 dumps stacks
@@ -172,6 +178,17 @@ def main(argv=None):
                 continue
             cache[(e["seed"], e["key"])] = {**e["res"], "exec": np.asarray(e["res"]["exec"], float)}
     tried = Counter(int(x) for x in open(att)) if a.resume and os.path.exists(att) else Counter()
+    ref = {}
+    if a.reference:                        # original-model nominal runs and onsets, per competent seed
+        refrows = {r["seed"]: r for r in map(json.loads, open(a.reference))}
+        for x in open(a.reference + ".partial"):
+            try:
+                e = json.loads(x)
+            except ValueError:
+                continue
+            r = refrows.get(e["seed"])
+            if e["key"] == "nom" and r and r.get("nominal_success") and r.get("t0") is not None:
+                ref[e["seed"]] = ({**e["res"], "exec": np.asarray(e["res"]["exec"], float)}, r["t0"])
     hung = lambda r: r.get("note", "").startswith("client hung")
     if any(hung(r) and tried[r["seed"]] < MAX_TRIES for r in old):   # hangs are infrastructural (render readback)
         old = [r for r in old if not (hung(r) and tried[r["seed"]] < MAX_TRIES)]
@@ -195,7 +212,7 @@ def main(argv=None):
             seen.add(s)
         while done < a.seeds and seed < a.seed_start + 50 * a.seeds:
             s, seed = seed, seed + 1
-            if s in seen:
+            if s in seen or (a.reference and s not in ref):
                 continue
             fa.write(f"{s}\n")
             fa.flush()
@@ -211,8 +228,11 @@ def main(argv=None):
                 put({"seed": s, "eligible": False})
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
-            nom = ep(s, "nom", instr, lay)
-            t0 = grasp_step(nom["exec"], lay, which=a.trigger) if len(nom["exec"]) else None
+            if a.reference:
+                nom, t0 = ref[s]
+            else:
+                nom = ep(s, "nom", instr, lay)
+                t0 = grasp_step(nom["exec"], lay, which=a.trigger) if len(nom["exec"]) else None
             row = {"seed": s, "nominal_success": nom["success"], "t0": t0, "steps": nom["steps"], "trigger": a.trigger}
             if nom["success"] and t0 is not None and a.alphas:
                 ps = lay["right" if a.arm == "left" else "left"]
@@ -221,6 +241,12 @@ def main(argv=None):
                     for al in a.alphas:
                         h = ep(s, f"dose{k}_{al}", instr, lay, hold=((a.arm,), t0, n, al))
                         row["dose"][str(al)].append([h["success"], round(executed_wait(h["exec"], nom["exec"], ps, t0, n), 4)])
+                done += 1
+            elif nom["success"] and t0 is not None and a.held_only:
+                ps = lay["right" if a.arm == "left" else "left"]
+                hs = [ep(s, f"held{k}", instr, lay, hold=((a.arm,), t0, n), stop_at_release=a.stop_at_release)
+                      for k in range(a.reps)]
+                row["held_success"], row["held_wait"] = [h["success"] for h in hs], [_wait(h, nom, ps, t0, n) for h in hs]
                 done += 1
             elif nom["success"] and t0 is not None:
                 reps, waits = [], []
