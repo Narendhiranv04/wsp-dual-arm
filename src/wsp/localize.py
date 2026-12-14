@@ -199,10 +199,13 @@ def main():
     ap.add_argument("--strengths", type=float, nargs="+", default=[0.5, 1.0, 2.0])
     ap.add_argument("--ks", type=int, nargs="+", default=[3, 8])
     ap.add_argument("--grid", help="evaluate: the grid result (its rows file is read alongside)")
+    ap.add_argument("--merge", help="grid: an earlier grid rows file whose rows are combined with the new ones")
+    ap.add_argument("--lab", default="lab", help="lab dir name next to --out (also names edited checkpoints: a new "
+                    "name keeps a later run from overwriting an earlier run's validated artifacts)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    lab = LB.Lab(os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), protocol=a.protocol)
+    lab = LB.Lab(os.path.join(os.path.dirname(os.path.abspath(a.out)), a.lab), protocol=a.protocol)
     lab.make_pairs(a.task, 8)
     r = lab.declare_target(a.task, a.phases, a.category, a.objective, a.arm, rationale="deterministic arm (no agent)")
     if "error" in r:
@@ -221,7 +224,7 @@ def main():
         for k, v in ev.items():
             if v and (v.get("closed_loop") or {}).get("accept"):
                 f = v["fit"]                      # the EXACT validated artifact (a refit is not bit-reproducible)
-                ck = os.path.join(LB.ROOT, "models", "edited", f"g1_{a.task}_lab_{v['edit_id']}")
+                ck = os.path.join(LB.ROOT, "models", "edited", f"g1_{a.task}_{a.lab}_{v['edit_id']}")
                 ed, _ = AD._checkpoint_edit(lab, a.task, ck)
                 eid = f"V_{v['edit_id']}"
                 lab.edits[eid] = {"tensors": ed, "operator": f["operator"], "where": f["tensor"],
@@ -236,6 +239,9 @@ def main():
            "map": m, "tensor_scores": tensor_scores(m)}
     if a.what == "grid":
         rows = grid(lab, a.operators, a.strengths, a.ks, out_path=a.out + ".rows.json")
+        if a.merge:                               # earlier fits first; the combined table is what is analysed
+            rows = json.load(open(a.merge))["rows"] + rows
+            json.dump({"rows": rows, "merged_from": a.merge}, open(a.out + ".rows.json", "w"), default=str)
         res.update(decomposition=decompose(rows), deterministic_pick=pick(m, rows))
     json.dump(res, open(a.out, "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in res.items() if k not in ("map", "rows")}, default=str)[:3000])

@@ -1129,3 +1129,29 @@ With E05 (EMMET, `encoder.layers.1.linear2`), it places a clean C2 strengthening
 - **Not supported by a significant test.** The grid's variance decomposition split location and operator about equally (0.30 / 0.33).
 - **What the evidence does support:** every clean accepted edit sits at a location the per-layer patch-share probes rank first, with one operator family (EMMET), while the same budget elsewhere yields no clean edit.
 - **What would settle it:** a targeted test, EMMET at the map's top site against EMMET at other sites under a fixed protocol. It is not run here and would need its own registration.
+
+### Grid strength extension (pre-registered 2026-12-14, before any extension fit)
+
+**Why.** The deterministic grid (strengths 0.5 / 1 / 2) stops just below where both clean agent edits sit:
+- **E05's own setting** (EMMET, `encoder.layers.1.linear2`, strength 2, k 3) gave a grid discovery gain of 0.098, just under the 0.10 screen.
+- **E03** used strength 3.
+
+The grid's conclusion that location and operator explain about equal variance is therefore conditional on its strength range.
+
+**What runs.**
+- Strengths {3, 4} × k {3, 8} × the same 5 operators × 17 tensors.
+- Same defaults (protect tolerance, ridge), calibration pairs and discovery scoring.
+- Separate lab directory (`--lab lab_s34`, with a copy of the original pairs), so no earlier artifact can be overwritten.
+- Rows are combined with the original 510 (`--merge`).
+
+**Analyses on the combined table:**
+- variance decomposition (unchanged `decompose`);
+- screen-pass counts by tensor and operator, including whether EMMET at encoder L0/L1 passes.
+
+**Arms, re-applied with unchanged rules:**
+- deterministic `pick` (the map's top tensor);
+- exhaustive `best_pass`.
+
+If an arm selects a fit identical to one already evaluated, the earlier result stands and is not re-run. Otherwise it is evaluated once (validation closed loop) and, only if accepted, gets the sealed final test on the exact artifact.
+
+**Not tested.** E03's non-default protect tolerance (0.25) and ridge (1.0). The extension changes only the strength range.
