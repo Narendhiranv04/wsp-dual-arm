@@ -1414,3 +1414,9 @@ The fix:
 - Its active part is located.
 - Its random-direction controls also reduced drops, and that non-specific share is not attributed to a tensor.
 - An edit restricted to decoder L0 linear2 would be a new edit, needing its own pre-registered evaluation; it is not a retrospective relabelling of E09.
+
+**G4S.2 scheduling note (2026-12-14, before any response run).** Each arm's closed-loop chain starts as soon as its unit-edit cache is written, without waiting for both composes to finish.
+- **Why this is safe:** the unit edits are the only compose output that G4S.2 uses. Compose's own strength sweep is reported and never used (step 2); it keeps running and is reported when it finishes.
+- **Composes:** the two arms' composes run in parallel; they write separate per-arm caches.
+- **Memory:** the GPU guard (< 32 GB in use before each stream starts) is unchanged.
+- **Unchanged:** no other step, scene, threshold or rule.
