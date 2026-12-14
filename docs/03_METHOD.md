@@ -1382,3 +1382,13 @@ An evidence package (videos of seeds 300–305 for the edited and original model
 **Sealed final test.** Accepted representatives other than the map pick get it once each; it is reported descriptively.
 
 **Part B: agent arms.** Agent with map and agent without map (harness v7, fresh sessions; the v7 5+5 series is the first replicate). These run when agentic investigation resumes after the prioritised π0.5 work. What autonomous reasoning adds beyond deterministic localisation is estimated as agent-with-map session acceptance against the deterministic map arm and against the table's matched-random rate. It is pre-registered separately before those sessions.
+
+**Part A: infrastructure correction (2026-12-14).** In the first pass, 6 of 17 representatives were refused by agent-harness budgets and never evaluated as the design requires:
+- 5 hit the candidate-edit budget: encoder L2 linear1, encoder L2 self-attention value, and encoder L3 linear1, linear2 and self-attention value.
+- 1 passed offline and then hit the closed-loop budget (2 per session): encoder L1 linear2.
+
+The fix:
+- `pertensor` lifts both agent budgets, as `grid` already did.
+- A budget refusal is recorded as `infra_error`, never as a rejection.
+- `arms_from_table` refuses an incomplete table.
+- Only the refused entries are re-evaluated, with the same rule and once each. No valid entry is re-run, and no analysis has been made.

@@ -166,6 +166,12 @@ def representative(rows, tensor):
             "screen_pass" if pas else "largest_constrained_gain" if con else "none")
 
 
+def _budget_refusal(ev):
+    """An evaluation refused by an agent budget is an infrastructure error, never a rejection."""
+    errs = [(ev or {}).get("error"), ((ev or {}).get("closed_loop") or {}).get("error")]
+    return any(e and "budget" in e for e in errs)
+
+
 def arms_from_table(table, scores):
     """Controlled localisation comparison read off the per-tensor table (pre-registered 2026-12-14). table: {tensor:
     {"accept": bool | None (no constrained fit = not accepted), "gain": discovery gain}}; scores: tensor_scores rows.
@@ -173,6 +179,9 @@ def arms_from_table(table, scores):
     matched random = a uniformly drawn tensor under the same within-tensor rule (exact: the table's acceptance rate),
     with the probability that random localisation does at least as well as each deterministic arm."""
     T = sorted(table)
+    bad = [t for t in T if table[t].get("infra_error")]
+    if bad:
+        return {"error": "table incomplete (budget-refused evaluations)", "tensors": bad}
     acc = {t: bool(table[t].get("accept")) for t in T}
     rate = sum(acc.values()) / len(T) if T else None
     mp = next((t for t, *_ in scores if t in table), None)
@@ -250,14 +259,17 @@ def main():
         g, rows = json.load(open(a.grid)), json.load(open(a.grid + ".rows.json"))["rows"]
         res = json.load(open(a.out)) if os.path.exists(a.out) else {}
         prior = [v for v in (json.load(open(a.reuse)).values() if a.reuse else []) if v]
+        lab.lim = {**lab.lim, "candidate_edits": 10 ** 6, "closed_loop_evaluations": 10 ** 6}   # agent budgets do
+        lab.round_cap = None                                                                    # not apply here
         for t in a.tensors or sorted({r["tensor"] for r in rows}):
-            if t in res:
+            if t in res and not res[t].get("infra_error"):
                 continue
             rep, how = representative(rows, t)
             fit = rep and {k: rep[k] for k in ("tensor", "operator", "strength", "k")}
             old = next((v for v in prior if v.get("fit") == fit), None)
             ev = old if old else (evaluate_once(lab, rep) if rep else None)
-            res[t] = {"selection": how, "fit": fit, "gain": rep and _gain(rep), "reused": bool(old),
+            res[t] = {"selection": how, "fit": fit, "gain": rep and (rep["discovery"].get("scene_wait_gain") or {}).get("mean"),
+                      "reused": bool(old), "infra_error": _budget_refusal(ev),
                       "accept": bool(((ev or {}).get("closed_loop") or {}).get("accept")), "evaluation": ev}
             json.dump(res, open(a.out, "w"), indent=1, default=str)
         print(json.dumps({t: (v["fit"], v["accept"]) for t, v in res.items()}, default=str)[:3000])

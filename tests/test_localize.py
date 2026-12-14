@@ -49,3 +49,12 @@ def test_representative_and_arms_from_table():
     assert r["deterministic_map"] == {"tensor": t2, "accept": True} and r["offline_gain"] == {"tensor": t1, "accept": False}
     assert abs(r["matched_random_accept_rate"] - 1 / 3) < 1e-9 and r["map_rank_of_accepted"] == [1]
     assert r["p_random_at_least_as_good"] == {"deterministic_map": 1 / 3, "offline_gain": 1.0}
+
+
+def test_budget_refusal_is_not_a_rejection():
+    assert LZ._budget_refusal({"error": "candidate-edit budget for this round exhausted"})
+    assert LZ._budget_refusal({"offline_accept": True, "closed_loop": {"error": "closed-loop budget exhausted"}})
+    assert not LZ._budget_refusal({"offline_accept": False, "closed_loop": {"error": "refused: offline criteria not all met"}})
+    t1, t2 = LB.COMPAT[:2]
+    r = LZ.arms_from_table({t1: {"accept": True, "gain": 0.1}, t2: {"accept": False, "infra_error": True}}, [(t1, 0, 0)])
+    assert "error" in r and r["tensors"] == [t2]
