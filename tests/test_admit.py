@@ -335,3 +335,25 @@ def test_robotwin_on_schedule_hold_tracks_nominal_partner_increments():
     assert np.allclose(x[4:7, :2], x[3, :2])                                 # held arm frozen over the window
     assert np.allclose(np.diff(x[3:7, 2:], axis=0), 10.0)                    # partner on the nominal schedule
     assert r["released"] == 7 and np.allclose(x[7], 7.0)                     # replan on release
+
+
+def test_robotwin_ground_truth_pick_dual_bottles_stages():
+    from types import SimpleNamespace as NS
+    from wsp import robotwin_pairs as RP
+    pose = lambda z: NS(p=[0.0, 0.0, z])
+
+    def env(tl, tr, gl, gr, z1, z2):
+        b1 = NS(get_pose=lambda: pose(z1), get_functional_point=lambda i: [0.0, 0.0, z1])
+        b2 = NS(get_pose=lambda: pose(z2), get_functional_point=lambda i: [1.0, 0.0, z2])
+        rob = NS(get_left_tcp_pose=lambda: tl, get_right_tcp_pose=lambda: tr, left_gripper_val=gl, right_gripper_val=gr)
+        return NS(robot=rob, bottle1=b1, bottle2=b2)
+
+    e = env([0, 0, 0.5], [1, 0, 0.9], 0.2, 1.0, 0.5, 0.5)
+    z0 = RP.object_heights(e, "pick_dual_bottles")
+    assert z0 == {"left": 0.5, "right": 0.5}
+    assert RP.ground_truth(e, "pick_dual_bottles", z0)["stage"] == 1          # left grasped, right far away
+    assert RP.ground_truth(env([0, 0, .5], [1, 0, .5], .2, .2, .5, .5), "pick_dual_bottles", z0)["stage"] == 2
+    lifted = env([0, 0, .55], [1, 0, .55], .2, .2, .55, .55)
+    assert RP.ground_truth(lifted, "pick_dual_bottles", z0)["stage"] == 3
+    open_grip = env([0, 0, .5], [1, 0, .5], .9, .9, .5, .5)
+    assert RP.ground_truth(open_grip, "pick_dual_bottles", z0)["stage"] == 0  # at the bottles but not closed

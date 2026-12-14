@@ -62,6 +62,14 @@ aloha:   # Gym-ALOHA (dual 6-DoF ViperX, MuJoCo); stages = dense reward levels (
     policies: {act: lerobot__act_aloha_sim_insertion_human@e133f1d5f02dac41ee9611fe089b46948aabb23f}
     admission: {act: "13/50 (seeds 100-149); the checkpoint's eval_info.json duplicates the transfer_cube file, so no published insertion rate is used. Replan-on-release 1 s holds vs matched shams (13 nominal successes): start left 4 vs 6, start right 4 vs 6, stage-2 left 2 vs 7, stage-2 right 8 vs 7; the matched shams themselves drop to about half, so this policy is sensitive to its query schedule (an executor/temporal-abstraction property, not a coordination effect). SUPERSEDED fixed-clock: right-held at stage 2 0/13 (release-jump artefact)."}
 robotwin:   # RoboTwin 2.0 (SAPIEN, aloha_agilex, joint control); native closed loop via the XPolicyLab websocket server
+  pick_dual_bottles:   # lab task robotwin_pick_dual_bottles; stages = src/wsp/robotwin_pairs.ground_truth; G4S.2 (docs/03_METHOD.md)
+    phases:
+      0: {name: approach_bottles, categories: [C1], attributes: [], status: declared}
+      1: {name: one_arm_grasped, categories: [C1], attributes: [], status: declared}
+      2: {name: both_grasped, categories: [C1], attributes: [], status: declared}
+      3: {name: both_lifted, categories: [C1], attributes: [], status: declared}
+    policies: {pi05: RoboTwin2.0_pi05_aloha_lerobot_from_3dc3b798668f}
+    admission: {pi05: "competence 0.98 (screen 2); G4S.2 stage 1 left: dependence +0.31 [0.23, 0.40], on-schedule/sham 1.03, fidelity 0.00 (docs/03)"}
   lift_pot:   # lab task robotwin_lift_pot; stages = src/wsp/robotwin_pairs.ground_truth
     phases:
       0: {name: approach_handles, categories: [C1], attributes: [], status: declared}

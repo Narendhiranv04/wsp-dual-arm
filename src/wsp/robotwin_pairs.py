@@ -79,20 +79,37 @@ def counterfactual_obs(env, arm, donor):
         env._update_render()
 
 
+def _objects(env, task):
+    """Per-arm object and the point its gripper must reach: lift_pot, the pot's two handle contacts; pick_dual_bottles,
+    bottle1 (left arm, placed at left_target_pose) and bottle2 (right arm) with their functional points."""
+    if task == "lift_pot":
+        return {a: (env.pot, lambda i=i: env.pot.get_contact_point(i)) for i, a in enumerate(ARMS)}
+    if task == "pick_dual_bottles":
+        return {"left": (env.bottle1, lambda: env.bottle1.get_functional_point(0)),
+                "right": (env.bottle2, lambda: env.bottle2.get_functional_point(0))}
+    raise NotImplementedError(task)
+
+
+def object_heights(env, task):
+    """Initial height of each arm's object (the lift reference)."""
+    return {a: float(o.get_pose().p[2]) for a, (o, _) in _objects(env, task).items()}
+
+
 def ground_truth(env, task, z0):
-    """lift_pot: grasp_a = the arm's TCP within 3 cm of its pot contact point (the success criterion's distance) with
-    the gripper closed past the pre-grasp half-open position; lifted = pot raised 3 cm. Stage: 0 approach, 1 one arm
-    grasping, 2 both grasping, 3 both grasping and lifted."""
-    if task != "lift_pot":
-        raise NotImplementedError(task)
-    r = env.robot
+    """grasp_a = the arm's TCP within 3 cm of its object point (lift_pot: the success criterion's distance) with the
+    gripper closed past the pre-grasp half-open position; lifted = the object(s) raised 3 cm (z0: object_heights).
+    Stage: 0 approach, 1 one arm grasping, 2 both grasping, 3 both grasping and lifted (lift_pot: the pot;
+    pick_dual_bottles: both bottles)."""
+    r, obj = env.robot, _objects(env, task)
     tcp = {"left": np.array(r.get_left_tcp_pose()[:3]), "right": np.array(r.get_right_tcp_pose()[:3])}
-    g = {a: bool(np.linalg.norm(tcp[a] - np.array(env.pot.get_contact_point(i)[:3])) < 0.03
-                 and getattr(r, f"{a}_gripper_val") < 0.45) for i, a in enumerate(ARMS)}
-    lifted = bool(env.pot.get_pose().p[2] > z0 + 0.03)
+    g = {a: bool(np.linalg.norm(tcp[a] - np.array(pt()[:3])) < 0.03 and getattr(r, f"{a}_gripper_val") < 0.45)
+         for a, (_, pt) in obj.items()}
+    z = {a: float(o.get_pose().p[2]) for a, (o, _) in obj.items()}
+    lifted = all(z[a] > z0[a] + 0.03 for a in z)
     stage = 3 if g["left"] and g["right"] and lifted else 2 if g["left"] and g["right"] else int(g["left"] or g["right"])
-    return {"stage": stage, "grasp_left": g["left"], "grasp_right": g["right"], "lifted": lifted,
-            "pot_z": float(env.pot.get_pose().p[2])}
+    out = {"stage": stage, "grasp_left": g["left"], "grasp_right": g["right"], "lifted": lifted}
+    out.update({"pot_z": z["left"]} if task == "lift_pot" else {f"z_{a}": z[a] for a in z})
+    return out
 
 
 def record(E, env, args, client, task, seed, instruction, lags=(30, 60), every=10, action_type="joint"):
@@ -104,7 +121,7 @@ def record(E, env, args, client, task, seed, instruction, lags=(30, 60), every=1
     E.reset_policy(client)
     xpl = lambda o: E.robotwin_obs_to_xpolicylab(o, instruction=env.get_instruction(), env_idx=0, frequency=30,
                                                  task_env=env)
-    z0 = float(env.pot.get_pose().p[2])
+    z0 = object_heights(env, task)
     exe, gts, hist, caps, t, succ, top = [], [], [], [], 0, False, 0
     while not E.is_episode_end(env):
         obs = env.get_obs()
