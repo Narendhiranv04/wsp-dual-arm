@@ -126,3 +126,17 @@ openpi offers `pytorch_compile_mode: max-autotune-no-cudagraphs`. It is not swit
 - the captures then fall back to running sequentially (they resume per seed).
 
 The hang and restart rates of both streams are compared with the single-stream rate before any further parallel RoboTwin use.
+
+**Host-RAM incident (2026-12-14 14:22).** Running the two arms' G4S composes in parallel exceeded host RAM, and the kernel OOM killer stopped the left compose at 8 of 22 unit edits. Each π0.5 compose holds about 48–60 GB of host RAM (calibration pairs plus model) on a 125 GB shared host. The parallel start had checked GPU headroom only.
+
+**Rule:**
+- One π0.5 compose at a time.
+- A compose starts only with at least 70 GB of host RAM available.
+- An export (about 40 GB) waits for at least 48 GB available, one at a time.
+
+**New order** (protocol unchanged; the unit-edit cache is the only compose output G4S.2 uses):
+1. The right compose runs until its unit-edit cache is written, then stops.
+2. The left compose runs.
+3. The right compose re-runs from its cache to produce its pre-registered allocation report.
+
+**Lost work:** about 3 h of left compute; no results.
