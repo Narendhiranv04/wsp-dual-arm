@@ -1488,3 +1488,24 @@ Item-5 diagnostics of these three are not run: they are descriptive and not part
 - **Weight budget and invariance.** Per-tensor relative norms and the export invariance check (manifest) are reported.
 
 **Sealed final test** (from 209000). Run once, with the same runs and criteria, only if validation accepts.
+
+### G4S.2 stage 1: place_dual_shoes π0.5 (pre-registered 2026-12-14, before any place_dual_shoes stage-1 measurement)
+
+**What it copies.** The pick_dual_bottles stage-1 protocol, unchanged: the run, the four criteria, the G4S thresholds and the ≥ 16 competent scenes.
+
+**Basis.** The post-hoc left-arm "any" probe: partner waiting +0.25 [0.16, 0.33], success held − sham −0.05. Competence is 29/50 = 0.58, above the 0.40 gate.
+
+**Run.** `robotwin_hold --task place_dual_shoes --trigger any --arm {left, right} --seeds 20 --reps 3 --seed-start 200100 --on-schedule`.
+- **Scenes:** the first 20 competent, expert-eligible fresh scenes from 200100, disjoint from the post-hoc probe scenes, which start at 200000.
+
+**Criteria, per arm.**
+
+| # | Criterion | Rule |
+|---|---|---|
+| 1 | Dependence | Held − sham partner waiting ≥ 0.10, with CI lower bound > 0 |
+| 2 | Physically unnecessary | On-schedule / sham success ≥ 0.80 |
+| 3 | Replay fidelity | On-schedule partner waiting within ±0.05 of 0 |
+
+An arm passing all three goes to its own stage-2 registration, made before any fitting. Both arms are reported whatever the outcome.
+
+**Scheduling.** It runs now on a separate RoboTwin stream (GPU < 30 GB and ≥ 20 GB host RAM before it starts), while the pick_dual_bottles composes run. It must not delay pick_dual_bottles: that chain's GPU guard gives it priority when its streams start.
