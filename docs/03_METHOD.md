@@ -1501,6 +1501,30 @@ Item-5 diagnostics of these three are not run: they are descriptive and not part
 
 *Also infrastructure-only* (03:55): an intermittent policy-server failure at startup, during the CUDA-graph capture of `torch.compile(mode="max-autotune")`, no longer counts as one of a seed's 4 starts (`MAX_TRIES`). The client removes that start from `.attempts` before exiting. The server configuration is kept unchanged during the experiment.
 
+**G4S.2 step 3 result: right arm, closed-loop FD responses** (2026-12-15).
+
+*Run.* 22 unit edits, each probed at ε = ±0.5 on the 8 reference scenes from 201000, held-only, with 1 replicate per scene.
+- **Reference:** original model, 2 replicates per scene. Partner waiting with the right arm held is 0.308 [0.209, 0.426].
+- **Noise floor:** the SE of a zero-response finite difference, from the replicate differences, is 0.0255.
+
+*Verdict: above noise.* The largest |b| is 0.309, against the pre-registered threshold of 2 × 0.0255 = 0.051. In 14 of the 22 tensors the 95% CI excludes 0.
+
+| Tensor (gemma_expert layer) | b = d(waiting)/d(coefficient) [95% CI] |
+|---|---|
+| L12 self_attn.o_proj | +0.309 [0.267, 0.345] |
+| L17 self_attn.v_proj | −0.220 [−0.327, −0.095] |
+| L3 mlp.down_proj | +0.178 [0.088, 0.259] |
+| L17 mlp.down_proj | −0.177 [−0.405, −0.004] |
+| L15 mlp.down_proj | −0.146 [−0.300, −0.010] |
+| action_out_proj | +0.145 [0.008, 0.285] |
+| L12 mlp.down_proj | +0.143 [−0.001, 0.275] |
+
+The remaining 15 tensors have |b| ≤ 0.10.
+
+*Next.* Step 4, `fit`, allocates coefficients that reduce waiting under compose's preservation constraint. It runs after the left compose has written its unit edits (schedS6; the two cannot share host RAM).
+
+*Provenance.* These values come from `responses_preview.json`, written by schedS6 from the same files. The driver's own `responses.json` is computed identically when it resumes.
+
 ### G4S.2 stage 1: place_dual_shoes π0.5 (pre-registered 2026-12-14, before any place_dual_shoes stage-1 measurement)
 
 **What it copies.** The pick_dual_bottles stage-1 protocol, unchanged: the run, the four criteria, the G4S thresholds and the ≥ 16 competent scenes.
