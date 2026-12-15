@@ -1758,3 +1758,9 @@ A seed counts in a comparison when both conditions reach stage 2 in their nomina
 **Power statement.** Held success rises from about 0.45 to about 0.9 for each single edit (validation and sealed tests). With n ≈ 45 paired seeds, C1 is well powered. C3 detects antagonism larger than the margin but cannot separate small interference from saturation.
 
 **Next registration, not this one:** a three-way composition adding the grid map pick (rank_one, encoder L2). It needs its own registration after COMP-1 reports.
+
+**COMP-1 status (2026-12-16, 01:09).** Both checkpoints were built on the CPU from the sha-checked sources. Reload checks passed: exactly `encoder.layers.0/1.linear2.weight` changed, and the realised change equals the sum (relative error 0 for composed, 1e-7 for half).
+- composed: sha256 19b7bef9…
+- half: sha256 82b0f8e5…
+
+Gym-ALOHA ACT on the CPU backend was admitted (42/50, against 40/50 on the GPU). Validation started at 01:09 on that backend with two processes, A (E05, E03) and B (composed, half). Expected wall time is about 2–3 h.
