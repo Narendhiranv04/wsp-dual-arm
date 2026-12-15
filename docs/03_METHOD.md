@@ -1558,6 +1558,23 @@ The remaining 15 tensors have |b| ≤ 0.10.
   - The run needed 10 policy-server starts; 9 failed with capture errors before the first episode.
   - Closed-loop validation from 202000 started at 20:02. The final-test rules (missing scenes, non-inferiority) were frozen in e114a27 before any validation or final-test run.
 
+**G4S.2 step 5 (right arm, x0.5): the edited model loses task competence** (validation from 202000, measured 2026-12-15 21:00–22:06; provisional until `confirm_val.json`).
+- **Nominal success:** the edited model completes the unheld task on **0 of 51** validation seeds, including all 20 scenes on which the original succeeds (original: 20 of 22).
+  - Every edited episode runs to the 400-step limit.
+  - The first grasp happens on time (step ≈ 94, as in the original), but the task never completes. The original finishes in 99–110 steps.
+- **Not an export artifact:** the export passed its invariance check. Earlier π0.5 lift_pot edits on the same export path kept nominal success at 20/20 (x0.25), 20/21 (x0.5) and 20/26 (x1.0).
+- **Why selection could not detect it:**
+  - Selection and fresh replication use held-only runs that stop at release and reuse the original's nominal runs. They never run the edited model unheld.
+  - The offline preservation checks did not predict it: normal drift 0.0089 and protected ratio 0.997, on single-step replays of fixed observations.
+  - So the large waiting reduction (−0.19 and −0.23) was measured on a policy that cannot finish the task. It cannot be read as selective suppression.
+- **Expected verdict:** confirmation will reject on nominal success. The frozen rules score each edited nominal failure as 0, giving a paired change of −1.0 against a −0.10 limit. The sealed final test (209000) is then never run, and the right arm ends with a pre-registered STOP.
+- **Coverage rule (infrastructure, applied 22:06):**
+  - The edited full runs ask for 24 competent edited seeds, scanning up to 50 × 24 seeds. Their stated purpose (g4s2_arm.sh) is to cover the original's 20 competent scenes.
+  - `confirm` reads only those scenes (S and U), and it already scores an edited nominal failure as 0.
+  - schedS12 therefore stops an edited full run once every original-competent scene of its paired original run has a row. This changes no confirm input, and it saves about 40 h of runs whose rows would never be read.
+  - Disclosure: it was introduced after the nominal failures above had been seen.
+- **Protocol lesson (recommendation, not applied):** G4S.2 has no edited nominal-competence check before validation. A future version (G4S.3) should run the edited model unheld on the selection scenes as a pre-registered selection gate. It is not applied to the left arm, whose registered protocol stays unchanged (owner directive).
+
 **G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
 
 *Why.* The registered confirmation did not say what happens when the edited runs lack one of the original's competent scenes. That can happen through a hung-seed skip, an expert-check failure on a reference-eligible seed, or the seed budget. In code, such a gap raised an error. The rules below fill that undefined case conservatively. They change no threshold.
