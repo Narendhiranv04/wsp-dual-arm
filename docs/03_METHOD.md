@@ -1806,3 +1806,38 @@ The reference setting is reported as a same-backend replication and is not part 
 **What it cannot show.** Behavioural recomposition (a new relational strategy on held-out contexts) is not tested here. ADAPT-1 asks only whether an existing repaired dependence tracks the partner's event or a fixed time.
 
 **Schedule.** Class C. It starts when DuoBench admission or COMP-1 validation frees CPU, with at most three CPU jobs at once beside a RoboTwin stream.
+
+**COMP-1 validation result (2026-12-16, 03:52): ACCEPTED** (`runs/comp1/val_score.json`). Seeds 400–449 on the CPU backend; seeds counted where both conditions reach stage 2. The original reproduced exactly across the two processes (50/50 seeds).
+
+| Condition | Held success | Sham success | Nominal success | Held drops |
+|---|---|---|---|---|
+| original | 0.30 | 0.89 | 0.89 | 0.72 |
+| E05 | 0.91 | 0.96 | 0.93 | 0.13 |
+| E03 | 0.88 | 0.88 | 0.85 | 0.15 |
+| composed (E05 + E03) | 0.92 | 0.90 | 0.90 | 0.10 |
+| half (0.5 each) | 0.89 | 0.89 | 0.89 | 0.17 |
+
+Paired changes against the original:
+
+| Condition | Held success | Sham | Nominal | Drops | Pairs |
+|---|---|---|---|---|---|
+| E05 | +0.60 [0.47, 0.73] | +0.04 [−0.04, 0.13] | +0.02 [−0.04, 0.09] | −0.58 [−0.73, −0.42] | 45 |
+| E03 | +0.61 [0.46, 0.76] | +0.02 [0.00, 0.07] | 0.00 [−0.09, 0.09] | −0.61 [−0.76, −0.48] | 46 |
+| composed | **+0.63 [0.50, 0.76]** | +0.02 [0.00, 0.07] | +0.02 [−0.04, 0.09] | −0.61 [−0.76, −0.46] | 46 |
+| half | +0.61 [0.48, 0.76] | +0.02 [−0.04, 0.09] | +0.02 [−0.07, 0.11] | −0.54 [−0.70, −0.39] | 46 |
+
+**Criteria:**
+- **C1, target:** passes. CI lower bound 0.50 > 0.
+- **C2, preservation:** passes. Sham lower bound 0.00 and nominal lower bound −0.04, both > −0.10.
+- **C3, non-antagonism:** passes. Against the better single edit (E05), the difference is +0.04 [−0.04, 0.13], lower bound > −0.10.
+
+**Interaction (descriptive).** The composed change minus the sum of the single changes is −0.58 [−0.73, −0.42] for held success, and +0.58 for drops. This is strongly sub-additive, as registered: each edit alone already removes almost all drops, so their sum saturates. The half composition does about as well as each full edit.
+
+**Replication on a new backend and fresh seeds.** E05 and E03 each repeat their sealed-test gains, +0.60 and +0.61 against +0.55 and +0.46 on the GPU. Both stayed clean on the CPU backend and on seeds never used before.
+
+**Reading.**
+- Two edits from different agent sessions and layers can be written into one checkpoint without interfering. The composition keeps the repair and the task.
+- Saturation means this shows compatibility, not additivity. Two edits of one coupling cannot stack beyond the ceiling.
+- Composing edits for different couplings needs a second verified target. Composing across tasks needs a shared multi-task checkpoint (π0.5).
+
+**Next.** The sealed test (seeds 3000–3049; original, E05, E03, composed) runs once, as registered. It is thread-capped beside the RoboTwin stream.
