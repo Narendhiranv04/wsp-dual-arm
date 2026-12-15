@@ -1554,6 +1554,9 @@ The remaining 15 tensors have |b| ≤ 0.10.
   - Strengths 1.0–2.0 were not run, by design.
 - **Size:** the closed-loop effect at strength 0.5 is about 15 times the offline held-out estimate (−0.013). This matches the offline vs closed-loop discrepancy above.
 - **Not yet accepted:** acceptance requires the fresh replication on scenes 11–20 (no refit), then validation (202000) and the sealed final test (209000), with every preservation check.
+- **Fresh replication, passed** (19:56–20:02, `g4s2_right/fresh_select.json`). Strength 0.5 without refitting, on scenes 11–20: baseline 0.263, paired change −0.228 [−0.298, −0.159] over 10 scenes, against a required −0.066.
+  - The run needed 10 policy-server starts; 9 failed with capture errors before the first episode.
+  - Closed-loop validation from 202000 started at 20:02. The final-test rules (missing scenes, non-inferiority) were frozen in e114a27 before any validation or final-test run.
 
 **G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
 
