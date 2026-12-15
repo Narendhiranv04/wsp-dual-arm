@@ -197,4 +197,12 @@ The protocol, sample sizes, controls, thresholds and physics are unchanged, and 
 **Scheduling (item 5).**
 - No lab GPU compute (compose, `fit`) runs beside a RoboTwin stream.
 - schedS7 holds chainS5's left-arm start until the right `fit` ends.
-- The left arm's `fit` will need the same treatment.
+- schedS8 pauses any right-arm RoboTwin stream while the left `fit` runs. It sends SIGSTOP to the watchdog and its process group. Before resuming it touches the log, so the pause is not counted as a stall, and the episode continues where it stopped.
+
+**Report tool** (`python -m wsp.perf report --resources … --logs … --profiles …`). It gives GPU utilisation and memory overall and for each set of co-running roles, the host-RAM floor, time lost to watchdog events, and the profile counters. Time lost is counted as follows:
+- **Stall:** its age plus the restart gap.
+- **Crash:** the whole failed attempt, from its server start to the next server start.
+
+Measured so far:
+- **Right-arm FD probes (01:39–06:59):** 106 min lost (6 stalls, 25 startup capture crashes), about 33% of the stage's wall time. The stalls all fell in the window when a compose was running.
+- **place_dual_shoes stage 1:** 3.5 h lost on the left arm and 2.6 h on the right, to 52 render stalls in total, all with a compose running.

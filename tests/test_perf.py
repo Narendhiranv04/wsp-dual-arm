@@ -94,3 +94,11 @@ def test_fingerprint_and_atomic_write(tmp_path):
     p = str(tmp_path / "c.npz")
     PF.savez_atomic(p, m=json.dumps({"k": 1}), w=a)
     assert np.array_equal(np.load(p)["w"], a) and not os.path.exists(p + ".tmp")
+
+
+def test_infra_loss_counts_stalls_and_crashes():
+    log = "\n".join(["=== server up 23:50:00", "step", "=== watchdog: stalled 400s, restart (attempt 1) 23:58:00",
+                     "=== server up 23:59:00", "=== client exit 1 00:00:10",
+                     "=== watchdog: client crashed rc=1, restart (attempt 2) 00:01:00", "=== server up 00:02:00"])
+    r = PF.infra_loss(log)
+    assert r["stalls"] == 1 and r["crashes"] == 1 and r["lost_s"] == 400 + 60 + 180   # crash: 23:59:00 -> 00:02:00

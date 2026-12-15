@@ -60,7 +60,7 @@ class timer:
 
 def dump():
     """Write the counters so far (also called at checkpoints, since a SIGTERM skips atexit)."""
-    if not (ON and _OUT):
+    if not (ON and _OUT and STATS):
         return
     out = {"argv": sys.argv, "pid": os.getpid(), "wall_s": round(time.time() - _T0, 1),
            **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in STATS.items()}}
@@ -102,3 +102,83 @@ def fingerprint(obj=None, arrays=(), funcs=()):
     for fn in funcs:
         h.update(inspect.getsource(fn).encode())
     return h.hexdigest()
+
+
+def _clock(lines, pat):
+    """(seconds since the first line, match) for lines carrying HH:MM:SS, unwrapping midnight."""
+    import re
+    out, day, last = [], 0, None
+    for x in lines:
+        m = re.search(pat, x)
+        if not m:
+            continue
+        h, mi, s = map(int, m.group("t").split(":"))
+        t = h * 3600 + mi * 60 + s
+        if last is not None and t + day < last - 6 * 3600:
+            day += 86400
+        last = t + day
+        out.append((last, m))
+    return out
+
+
+def infra_loss(log_text):
+    """Wall time lost to watchdog events in one rt_watch log. Stall: its age plus the gap to the next server start.
+    Crash: from the failed attempt's server start to the next server start (the whole failed attempt)."""
+    ev = _clock(log_text.splitlines(), r"=== (?P<k>server up|watchdog: stalled (?P<a>\d+)s|watchdog: client crashed)"
+                                       r".*?(?P<t>\d\d:\d\d:\d\d)")
+    lost, n_stall, n_crash, prev_up = 0.0, 0, 0, None
+    for i, (t, m) in enumerate(ev):
+        if m.group("k") == "server up":
+            prev_up = t
+            continue
+        nxt = next((u for u, mm in ev[i + 1:] if mm.group("k") == "server up"), t)
+        if m.group("a"):
+            n_stall += 1
+            lost += int(m.group("a")) + (nxt - t)
+        else:
+            n_crash += 1
+            lost += nxt - (prev_up if prev_up is not None else t)
+    return {"stalls": n_stall, "crashes": n_crash, "lost_s": round(lost, 1)}
+
+
+def report(resources_csv, logs=(), profiles=()):
+    """Measured summary: GPU utilisation and memory (overall and per co-running set of roles), host RAM floor, time
+    lost to infrastructure events per log, and the profile counters (prefix KV hit rate etc.)."""
+    import csv
+    import glob
+    rows = list(csv.DictReader(open(resources_csv)))
+    groups = {}
+    for r in rows:
+        key = "+".join(sorted({a.split(":")[0] for a in r["apps"].split(";") if a})) or "idle"
+        groups.setdefault(key, []).append(r)
+    stat = lambda rs: {"samples": len(rs), "minutes": round(len(rs) * 0.5, 1),
+                       "gpu_util_mean": round(float(np.mean([float(r["gpu_util"]) for r in rs])), 1),
+                       "gpu_util_p90": round(float(np.percentile([float(r["gpu_util"]) for r in rs], 90)), 1),
+                       "vram_peak_mib": max(int(r["gpu_mem_mib"]) for r in rs),
+                       "host_avail_min_gb": min(float(r["mem_avail_gb"]) for r in rs)}
+    out = {"window": [rows[0]["time"], rows[-1]["time"]] if rows else None, "overall": stat(rows) if rows else None,
+           "by_running_roles": {k: stat(v) for k, v in sorted(groups.items(), key=lambda kv: -len(kv[1]))}}
+    loss = {os.path.basename(f): infra_loss(open(f, errors="replace").read()) for p in logs for f in glob.glob(p)}
+    out["infrastructure_loss"] = {"total_lost_min": round(sum(v["lost_s"] for v in loss.values()) / 60, 1),
+                                  "stalls": sum(v["stalls"] for v in loss.values()),
+                                  "crashes": sum(v["crashes"] for v in loss.values()), "per_log": loss}
+    prof = []
+    for p in profiles:
+        for f in sorted(glob.glob(p)):
+            d = json.load(open(f))
+            req = d.get("prefix_requested", 0)
+            d["prefix_hit_rate"] = round(d.get("prefix_hits", 0) / req, 4) if req else None
+            prof.append({"file": os.path.basename(f), **d})
+    out["profiles"] = prof
+    return out
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=["report"])
+    ap.add_argument("--resources", required=True)
+    ap.add_argument("--logs", nargs="*", default=[])
+    ap.add_argument("--profiles", nargs="*", default=[])
+    a = ap.parse_args()
+    print(json.dumps(report(a.resources, a.logs, a.profiles), indent=1))
