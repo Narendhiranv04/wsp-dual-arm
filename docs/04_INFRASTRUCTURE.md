@@ -172,3 +172,29 @@ The hang and restart rates of both streams are compared with the single-stream r
 2. The right driver is held after its last probe run, and a responses preview is computed from the same files.
 3. The left compose runs alone until its unit-edit cache is written.
 4. The right driver resumes (responses, fit, selection, and so on), and the left arm's G4S.2 starts.
+
+## Computational-efficiency audit (owner directive 2026-12-15)
+
+The protocol, sample sizes, controls, thresholds and physics are unchanged, and nothing trains. An optimisation is adopted only after it passes numerical and behavioural parity on its own.
+
+**Implemented and deployed (09:30–10:30, not interrupting the running compose):**
+
+1. **Resumable compose.**
+   - Each unit edit is written atomically (temporary file, fsync, rename) to `units_….parts/<tensor>.npz` as it finishes.
+   - Each part carries a fingerprint of task, arm, phases, protocol, sign, checkpoint files, calibration and held-out pair metadata, and the code that computes it.
+   - A resumed run reuses only parts whose fingerprint matches, and the final cache is written atomically. Tests show that a run failing at tensor 3 keeps tensors 1–2, and that the resumed result equals an uninterrupted run array for array.
+2. **`_linear` result cache.** The linear response sweep (22 tensors × ±ε × base and counterfactual replays on all calibration pairs) is stored with a sha256 fingerprint. It covers the target, protocol, ε, checkpoint, pair metadata and arrays, image store, unit-edit bytes and code. `g4s2 fit` repeats compose's sweep with identical inputs and now reuses it. Any input difference recomputes.
+3. **Passive profiling.** This uses `wsp.perf`, switched on by `runs/.profile_on` and written to `runs/profiles/`. It records prefix-KV hits, computations, full-cache evictions and overflows, KV host-to-device bytes and time, denoising time, device-to-host time, CUDA and host peak memory, per-tensor unit-edit time and `_linear` time. Timers synchronise the GPU only while profiling. Replay was bit-identical with profiling on and off (server CPU, LeRobot 0.5.2 and transformers 5.5.4 code paths, fake model).
+4. **Export timing.** `manifest.json` records load, edit, save and invariance times.
+5. **Resource log.** `runs/admit/pi05_robotwin/resources.csv` samples every 30 s: GPU utilisation, VRAM, host MemAvailable and per-process GPU memory by role.
+
+**First measurements.**
+- The running compose holds 55.8 GB of host RAM, with a 72.4 GB peak (VmHWM).
+- It runs one CPU thread at about 100% while GPU utilisation is 0%. In this phase it is CPU-bound, not GPU-bound.
+- The BLAS cap is 6 threads per job, so the busy single thread is not a BLAS solve.
+- py-spy cannot attach to a running process here (`ptrace_scope` = 1, no sudo). Later runs are profiled from the inside.
+
+**Scheduling (item 5).**
+- No lab GPU compute (compose, `fit`) runs beside a RoboTwin stream.
+- schedS7 holds chainS5's left-arm start until the right `fit` ends.
+- The left arm's `fit` will need the same treatment.

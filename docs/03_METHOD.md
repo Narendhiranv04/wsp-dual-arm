@@ -1525,6 +1525,31 @@ The remaining 15 tensors have |b| ≤ 0.10.
 
 *Provenance.* These values come from `responses_preview.json`, written by schedS6 from the same files. The driver's own `responses.json` is computed identically when it resumes.
 
+**G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
+
+*Why.* The registered confirmation did not say what happens when the edited runs lack one of the original's competent scenes. That can happen through a hung-seed skip, an expert-check failure on a reference-eligible seed, or the seed budget. In code, such a gap raised an error. The rules below fill that undefined case conservatively. They change no threshold.
+
+*Missing scenes.*
+- **Preservation** (held, sham and nominal success, edited full run): a missing scene scores as an edited failure (0). This is the convention the protocol already applies to an edited nominal failure.
+- **Target and untargeted waiting:** a waiting value cannot be imputed, so missing scenes are excluded and listed, with their fraction.
+- **Incomplete runs:** if more than 10% of the original's competent scenes are missing for any metric, the confirmation is "incomplete" and not accepted (check `complete`). Only the missing scenes may then be re-run, through the existing resume mechanism; nothing already measured is re-run.
+
+*Non-inferiority, reported.* For held, sham and nominal success the confirmation reports:
+- the paired mean change with its 95% bootstrap CI;
+- whether the lower CI bound lies above the −0.10 margin.
+
+The registered preservation gate (paired mean drop ≤ 0.10) is unchanged. When it passes but non-inferiority is not shown, the result is reported as "accepted under the registered rule; non-inferiority not demonstrated with n scenes".
+
+*Final-test specification (frozen).*
+- **Scenes:** the original's first 20 competent scenes from 209000.
+- **Runs:**
+  - original full runs with each arm held;
+  - edited full runs, given 24 seeds;
+  - an edited held-only run using the original's nominal runs and onsets.
+- **Rules:** the criteria, thresholds and missing-scene rules above.
+- **When:** run once, and only if validation accepts.
+- **Inspection:** no final-test outcome is inspected before the confirmation file is written.
+
 ### G4S.2 stage 1: place_dual_shoes π0.5 (pre-registered 2026-12-14, before any place_dual_shoes stage-1 measurement)
 
 **What it copies.** The pick_dual_bottles stage-1 protocol, unchanged: the run, the four criteria, the G4S thresholds and the ≥ 16 competent scenes.

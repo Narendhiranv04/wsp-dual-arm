@@ -150,7 +150,8 @@ def confirm(orig_t, edit_t, edit_ref, orig_u, edit_u, cfg=None):
       nominal time ratio (median over scenes both succeed) <= 1 + slowdown_max;
     - untargeted (other arm held, full runs): paired median increase in partner waiting <= untargeted_increase_max."""
     c = {"inheritance_reduction_rel": 0.25, "held_success_drop_max": 0.10, "sham_success_drop_max": 0.10,
-         "nominal_success_drop_max": 0.10, "nominal_slowdown_max": 0.10, "untargeted_increase_max": 0.10, **(cfg or {})}
+         "nominal_success_drop_max": 0.10, "nominal_slowdown_max": 0.10, "untargeted_increase_max": 0.10,
+         "missing_max": 0.10, **(cfg or {})}
     o, e, er = _full(orig_t), _full(edit_t), _rows(edit_ref)
     S = sorted(s for s, r in o.items() if r["nominal_success"] and r.get("replicates"))
     ow = [_rep(o[s], 1, "partner_wait") for s in S]
@@ -159,7 +160,11 @@ def confirm(orig_t, edit_t, edit_ref, orig_u, edit_u, cfg=None):
     base = _median_boot(ow)["median"]
     tgt = _median_boot(d)
     need = -c["inheritance_reduction_rel"] * max(base or 0.0, 0.0)
-    ch = lambda i: LB.boot([_rep(e.get(s), i, "replicates") - _rep(o[s], i, "replicates") for s in S])
+    # missing edited scenes (frozen 2026-12-15 before any validation run): success scores 0 (as an edited nominal
+    # failure already does); waiting cannot be imputed, so it is excluded and > missing_max of S marks the run incomplete
+    miss = {"target": [s for s, x in zip(S, d) if x is None], "full_run": [s for s in S if s not in e]}
+    ch = lambda i: LB.boot([(_rep(e.get(s), i, "replicates") if s in e else 0.0) - _rep(o[s], i, "replicates")
+                            for s in S])
     nom = LB.boot([float(bool((e.get(s) or {}).get("nominal_success"))) - 1.0 for s in S])
     both = [s for s in S if (e.get(s) or {}).get("nominal_success") and e[s].get("steps") and o[s].get("steps")]
     tr = float(np.median([e[s]["steps"] / o[s]["steps"] for s in both])) if both else None
@@ -169,16 +174,23 @@ def confirm(orig_t, edit_t, edit_ref, orig_u, edit_u, cfg=None):
                        if _rep(eu.get(s), 1, "partner_wait") is not None and _rep(ou[s], 1, "partner_wait") is not None
                        else None for s in U])
     held, sham = ch(1), ch(0)
+    miss["untargeted"] = [s for s in U if s not in eu]
+    frac = {k: round(len(v) / max(len(U if k == "untargeted" else S), 1), 4) for k, v in miss.items()}
+    ni = {k: {"paired_mean": v["mean"], "ci95": v["ci95"], "margin": -c[f"{k}_success_drop_max"],
+              "non_inferior": v["ci95"][0] is not None and v["ci95"][0] > -c[f"{k}_success_drop_max"]}
+          for k, v in (("held", held), ("sham", sham), ("nominal", nom))}
     checks = {"target_reduction": tgt["median"] is not None and tgt["median"] <= need and tgt["ci95"][1] < 0,
               "held_success": held["mean"] is not None and held["mean"] >= -c["held_success_drop_max"],
               "sham_success": sham["mean"] is not None and sham["mean"] >= -c["sham_success_drop_max"],
               "nominal_success": nom["mean"] is not None and nom["mean"] >= -c["nominal_success_drop_max"],
               "nominal_time": tr is not None and tr <= 1 + c["nominal_slowdown_max"],
-              "untargeted": du["median"] is not None and du["median"] <= c["untargeted_increase_max"]}
+              "untargeted": du["median"] is not None and du["median"] <= c["untargeted_increase_max"],
+              "complete": all(f <= c["missing_max"] for f in frac.values())}
     return {"probe": "g4s2_confirm", "scenes": len(S), "original_median_wait": base, "required_median_change": round(need, 4),
             "target_wait_change": tgt, "target_wait_change_mean": LB.boot(d), "held_success_change": held,
             "sham_success_change": sham, "nominal_success_change": nom, "nominal_time_ratio": tr,
-            "untargeted_wait_change": du, "checks": checks, "accept": bool(all(checks.values())), "thresholds": c}
+            "untargeted_wait_change": du, "missing_scenes": miss, "missing_fraction": frac,
+            "non_inferiority_reported": ni, "checks": checks, "accept": bool(all(checks.values())), "thresholds": c}
 
 
 def main():

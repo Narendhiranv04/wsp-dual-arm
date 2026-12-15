@@ -66,3 +66,20 @@ def test_confirm_accepts_reduction_and_flags_costs(tmp_path):
     assert not r["checks"]["nominal_success"] and not r["checks"]["held_success"] and not r["accept"]
     _write(tmp_path / "eu.jsonl", [_fullrow(s, wh=0.5) for s in S])     # untargeted waiting +0.2 > 0.10
     assert not g4s2.confirm(*p)["checks"]["untargeted"]
+
+
+def test_confirm_missing_scenes_and_non_inferiority(tmp_path):
+    S = range(20)
+    _write(tmp_path / "ot.jsonl", [_fullrow(s) for s in S])
+    _write(tmp_path / "et.jsonl", [_fullrow(s) for s in S if s != 3])          # scene 3 missing from the edited run
+    _write(tmp_path / "er.jsonl", [{"seed": s, "held_wait": [0.2] * 3} for s in S if s not in (5, 6, 7)])
+    _write(tmp_path / "ou.jsonl", [_fullrow(s, wh=0.3) for s in S])
+    _write(tmp_path / "eu.jsonl", [_fullrow(s, wh=0.3) for s in S])
+    p = [str(tmp_path / f) for f in ("ot.jsonl", "et.jsonl", "er.jsonl", "ou.jsonl", "eu.jsonl")]
+    r = g4s2.confirm(*p)
+    assert r["missing_scenes"] == {"target": [5, 6, 7], "full_run": [3], "untargeted": []}
+    assert r["missing_fraction"]["target"] == 0.15 and not r["checks"]["complete"] and not r["accept"]
+    assert r["held_success_change"]["n_scenes"] == 20 and r["held_success_change"]["mean"] == -0.05   # missing = 0
+    ni = r["non_inferiority_reported"]
+    assert set(ni) == {"held", "sham", "nominal"} and ni["held"]["margin"] == -0.10
+    assert ni["held"]["non_inferior"] == (ni["held"]["ci95"][0] > -0.10)

@@ -15,6 +15,7 @@ import numpy as np
 import torch
 
 from . import contrast as C
+from . import perf as PF
 from . import policy as P
 
 EXPERT = "model.paligemma_with_expert.gemma_expert.model.layers"
@@ -130,11 +131,17 @@ def _prefix(pol, store, ids, batch=1):
     attention), kept on CPU: identical to native inference and independent of which samples are replayed together."""
     from lerobot.policies.pi05.modeling_pi05 import make_att_2d_masks
     m, tk, mk = pol.model, *_keys()
-    todo = [i for i in dict.fromkeys(int(i) for i in ids) if i not in store.kv]
+    req = list(dict.fromkeys(int(i) for i in ids))
+    todo = [i for i in req if i not in store.kv]
+    PF.add(prefix_calls=1, prefix_requested=len(req), prefix_hits=len(req) - len(todo))
     if len(store.kv) + len(todo) > store.max_cached:
+        PF.add(prefix_full_evictions=int(bool(store.kv)), prefix_evicted=len(store.kv),
+               prefix_overflow_calls=int(len(req) > store.max_cached))
         store.kv.clear()
-        todo = list(dict.fromkeys(int(i) for i in ids))
-    with torch.inference_mode():
+        todo = req
+    PF.add(prefix_computed=len(todo))
+    sync = torch.cuda.synchronize if torch.cuda.is_available() else None
+    with torch.inference_mode(), PF.timer("prefix_s", sync):
         for j in range(0, len(todo), batch):
             b = todo[j:j + batch]
             x = store.batch(pol, b)
@@ -147,6 +154,10 @@ def _prefix(pol, store, ids, batch=1):
             layers = [(lay.keys, lay.values) for lay in kv.layers]
             for r, i in enumerate(b):
                 store.kv[i] = ([(k[r:r + 1].cpu(), v[r:r + 1].cpu()) for k, v in layers], pad[r:r + 1].cpu())
+    if PF.ON and store.kv:
+        kv0 = next(iter(store.kv.values()))[0]
+        PF.peak("kv_bytes_per_sample", sum(k.nbytes + v.nbytes for k, v in kv0))
+        PF.peak("kv_cached_samples_peak", len(store.kv))
 
 
 def replay(pol, ids, store, horizon=None, batch=1):
@@ -162,19 +173,27 @@ def replay(pol, ids, store, horizon=None, batch=1):
         return np.zeros((0, horizon, adim))
     _prefix(pol, store, ids)
     dt = -1.0 / c.num_inference_steps
+    sync = torch.cuda.synchronize if torch.cuda.is_available() and PF.ON else None
+    PF.add(replay_calls=1, replay_samples=len(ids), replay_batches=-(-len(ids) // batch))
     with torch.inference_mode():
         for j in range(0, len(ids), batch):
             n_real = len(ids[j:j + batch])
             b = ids[j:j + batch] + [ids[j:j + batch][-1]] * (batch - n_real)
             cache = DynamicCache()
-            for li in range(len(store.kv[b[0]][0])):
-                cache.update(torch.cat([store.kv[i][0][li][0] for i in b]).to(dev),
-                             torch.cat([store.kv[i][0][li][1] for i in b]).to(dev), li)
-            pad, x = torch.cat([store.kv[i][1] for i in b]).to(dev), noise(pol, len(b))
-            for s in range(c.num_inference_steps):
-                t = torch.tensor(1.0 + s * dt, dtype=torch.float32, device=dev).expand(len(b))
-                x = x + dt * m.denoise_step(prefix_pad_masks=pad, past_key_values=cache, x_t=x, timestep=t)
-            out.append(x[:n_real, :horizon, :adim].double().cpu().numpy())
+            with PF.timer("kv_h2d_s", sync):
+                for li in range(len(store.kv[b[0]][0])):
+                    cache.update(torch.cat([store.kv[i][0][li][0] for i in b]).to(dev),
+                                 torch.cat([store.kv[i][0][li][1] for i in b]).to(dev), li)
+                pad, x = torch.cat([store.kv[i][1] for i in b]).to(dev), noise(pol, len(b))
+            if PF.ON:
+                PF.add(kv_h2d_bytes=sum(store.kv[i][0][li][0].nbytes + store.kv[i][0][li][1].nbytes
+                                        for i in b for li in range(len(store.kv[i][0]))))
+            with PF.timer("denoise_s", sync):
+                for s in range(c.num_inference_steps):
+                    t = torch.tensor(1.0 + s * dt, dtype=torch.float32, device=dev).expand(len(b))
+                    x = x + dt * m.denoise_step(prefix_pad_masks=pad, past_key_values=cache, x_t=x, timestep=t)
+            with PF.timer("d2h_s", sync):
+                out.append(x[:n_real, :horizon, :adim].double().cpu().numpy())
     return np.concatenate(out)
 
 

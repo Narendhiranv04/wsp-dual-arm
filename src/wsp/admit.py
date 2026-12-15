@@ -25,7 +25,7 @@ import os
 
 import numpy as np
 
-from . import allocate as AL, lab as LB, operators as O, policy as PO
+from . import allocate as AL, lab as LB, operators as O, perf as PF, policy as PO
 
 PROTO = "G3"           # admission protocol (configs/acceptance.yml); G3.1 adds stage-onset pairs
 STRENGTH = 0.25        # desired target change at a tensor's output for the analytical probe (+25%)
@@ -545,17 +545,34 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
         meta_c = json.loads(str(z["meta"]))
         units = {t: (meta_c["pnames"][t], z[t]) for t in meta_c["pnames"]}
         diag = {t: {**v, "scored_on": "first run's held-out scenes (cached unit edit)"} for t, v in meta_c["diag"].items()}
+    parts = cache[:-4] + ".parts"      # per-tensor checkpoints: a later failure never loses finished unit edits
+    fp = {"task": task, "arm": arm, "phases": list(phases), "proto": PROTO, "sgn": sgn, "policy": _policy_id(L, task),
+          "cal": [[m["seed"], m["phase"], m["lagging_arm"]] for m in mc], "dis": [[m["seed"], m["phase"],
+                                                                                 m["lagging_arm"]] for m in md],
+          "code": PF.fingerprint(funcs=(_keys, tensor_feasibility, _complement, _sv, AL.layer_inputs))}
     for t in [] if units else (tensors or LB.COMPAT):
-        try:
-            Ktc, Kpc, Kbc, orow = _keys(L, pol, mc, Ac, arm, t)
-            Ktd, Kpd, Kbd, _ = _keys(L, pol, md, Ad, arm, t)
-        except (IndexError, ValueError):
-            continue
-        pname, Wf, rs = AL.weight_of(pol, t)
-        W = Wf[rs]
-        rows = np.array(orow) if t in ("model.action_head", LB.PI.HEAD) else np.arange(W.shape[0])
-        dW, inf = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd), s=sgn)
-        if not np.any(dW):
+        pf = os.path.join(parts, t + ".npz")
+        if os.path.exists(pf):
+            z = np.load(pf, allow_pickle=True)
+            if json.loads(str(z["fp"])) == {**fp, "tensor": t}:
+                if str(z["pname"]):
+                    units[t], diag[t] = (str(z["pname"]), z["unit"]), json.loads(str(z["diag"]))
+                PF.add(unit_checkpoint_hits=1)
+                continue
+        with PF.timer("unit_edit_s"):
+            try:
+                Ktc, Kpc, Kbc, orow = _keys(L, pol, mc, Ac, arm, t)
+                Ktd, Kpd, Kbd, _ = _keys(L, pol, md, Ad, arm, t)
+            except (IndexError, ValueError):
+                Ktc = None
+            if Ktc is not None:
+                pname, Wf, rs = AL.weight_of(pol, t)
+                W = Wf[rs]
+                rows = np.array(orow) if t in ("model.action_head", LB.PI.HEAD) else np.arange(W.shape[0])
+                dW, inf = tensor_feasibility(W, rows, (Ktc, Kpc, Kbc), (Ktd, Kpd, Kbd), s=sgn)
+        os.makedirs(parts, exist_ok=True)
+        if Ktc is None or not np.any(dW):    # recorded too, so a resumed run does not recompute it
+            PF.savez_atomic(pf, fp=json.dumps({**fp, "tensor": t}), pname="", unit=np.zeros(0), diag="{}")
             continue
         full, sub = np.zeros_like(Wf), np.zeros_like(W)
         sub[rows] = dW
@@ -563,10 +580,13 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
         units[t] = (pname, full)
         diag[t] = {k: inf.get(k) for k in ("heldout_share_reached", "heldout_leakage_protected", "heldout_leakage_normal",
                                            "rel_norm")}
+        PF.savez_atomic(pf, fp=json.dumps({**fp, "tensor": t}), pname=pname, unit=full, diag=json.dumps(diag[t]))
+        PF.add(unit_edits_computed=1)
+        PF.dump()
         print(t, json.dumps(diag[t]), flush=True)
     if not os.path.exists(cache):
-        np.savez(cache, meta=json.dumps({"pnames": {t: u[0] for t, u in units.items()}, "diag": diag}),
-                 **{t: u[1] for t, u in units.items()})
+        PF.savez_atomic(cache, meta=json.dumps({"pnames": {t: u[0] for t, u in units.items()}, "diag": diag}),
+                        **{t: u[1] for t, u in units.items()})
     names, g, D, P, T, P0 = _linear(L, pol, mc, Ac, arm, units, eps)
     c, pred, Q = _allocate(g, D, P, np.linalg.norm(P0), drift_max, protected_tol)
     objective = _objective()
@@ -599,7 +619,45 @@ def compose(L, task, arm, phases, tensors=None, cal_scenes=None, heldout_skip=0,
             "strength_sweep": {"composed": sweep}}
 
 
+def _policy_id(L, task):
+    """Admitted checkpoint directory and its files' names and sizes (a fingerprint input, cheap to compute)."""
+    d = LB.TASKS[task]["policies"].get(L.kind) or ""
+    root = os.path.join(LB.ROOT, "models", d)
+    return [d, sorted((os.path.relpath(os.path.join(a, f), root), os.path.getsize(os.path.join(a, f)))
+                      for a, _, fs in os.walk(root) for f in fs)]
+
+
 def _linear(L, pol, mc, Ac, arm, units, eps=0.1):
+    """Cached _linear_compute: the result is stored with a fingerprint of every input (task target, protocol, eps,
+    checkpoint, pair metadata and arrays, unit edits, code), so an identical sweep (compose, then g4s2 fit) is not
+    re-evaluated; any difference in an input recomputes."""
+    tg = L.target or {}
+    store = Ac.get("pos")
+    arrays = [Ac[k] for k in sorted(Ac) if k != "pos" and hasattr(Ac[k], "shape")]
+    arrays += [getattr(store, k) for k in ("img", "tok", "mask") if hasattr(store, k)]
+    for t in units:
+        arrays.append(np.asarray(units[t][1]))
+    fpd = PF.fingerprint({"target": tg, "proto": PROTO, "protocol": LB.PROTOCOLS.get(PROTO), "eps": eps, "arm": arm,
+                          "policy": _policy_id(L, tg.get("task", "")) if tg.get("task") else None,
+                          "meta": [[m["seed"], m["phase"], m["lagging_arm"], m.get("other_rows")] for m in mc],
+                          "units": [[t, units[t][0]] for t in units]}, arrays,
+                         (_linear_compute, AL.outputs, AL.applied, LB.scene_wait, LB.PI.replay, LB.PI._prefix))
+    path = os.path.join(L.log_dir, f"linear_{arm}_{fpd[:20]}.npz")
+    if os.path.exists(path):
+        z = np.load(path, allow_pickle=True)
+        if str(z["fingerprint"]) == fpd:
+            PF.add(linear_cache_hits=1)
+            print("linear responses: cache hit", os.path.basename(path), flush=True)
+            return json.loads(str(z["names"])), z["g"], z["D"], z["P"], z["T"], z["P0"]
+    PF.add(linear_cache_misses=1)
+    with PF.timer("linear_s"):
+        names, g, D, P, T, P0 = _linear_compute(L, pol, mc, Ac, arm, units, eps)
+    PF.savez_atomic(path, fingerprint=fpd, names=json.dumps(names), g=g, D=D, P=P, T=T, P0=P0)
+    PF.dump()
+    return names, g, D, P, T, P0
+
+
+def _linear_compute(L, pol, mc, Ac, arm, units, eps=0.1):
     """Linear offline response of each unit edit on calibration pairs (central differences): per-scene waiting gain g,
     normal-output drift D, protected-contrast P and target-contrast T columns, and the protected contrast P0."""
     idx = list(range(len(mc)))

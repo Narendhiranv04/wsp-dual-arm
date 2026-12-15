@@ -221,27 +221,32 @@ def export_edit(compose_json, units_npz, scale, src_pt, out_root, assets, step="
     c = json.load(open(coef_json))["coefficients"] if coef_json else json.load(open(compose_json))["linear_calibration"]["coefficients"]
     z = np.load(units_npz, allow_pickle=True)
     pn = json.loads(str(z["meta"]))["pnames"]
-    delta = {}
+    delta, tm = {}, [time.perf_counter()]
     for t, ci in c.items():
         k = pn[t][len("model."):] if pn[t].startswith("model.") else pn[t]
         delta[k] = delta.get(k, 0) + float(scale) * float(ci) * z[t]
     sd = load_file(os.path.join(src_pt, "model.safetensors"))
+    tm.append(time.perf_counter())
     for k, d in delta.items():
         if k not in sd or tuple(sd[k].shape) != d.shape:
             raise SystemExit(f"tensor {k} missing or shape mismatch")
         sd[k] = (sd[k].double() + torch.from_numpy(np.asarray(d, np.float64))).to(sd[k].dtype)
     out = os.path.join(out_root, step)
     os.makedirs(out, exist_ok=True)
+    tm.append(time.perf_counter())
     save_file(sd, os.path.join(out, "model.safetensors"))
+    tm.append(time.perf_counter())
     del sd                                   # host RAM: the check below streams one tensor at a time
     if not os.path.exists(os.path.join(out, "assets")):
         os.symlink(os.path.abspath(assets), os.path.join(out, "assets"))
     inv = invariance(os.path.join(src_pt, "model.safetensors"), os.path.join(out, "model.safetensors"), delta)
+    tm.append(time.perf_counter())
     man = {"source": os.path.abspath(src_pt), "compose": compose_json and os.path.abspath(compose_json),
            "coefficients": coef_json and os.path.abspath(coef_json), "scale": float(scale),
            "edited": sorted(delta), "changed": inv["changed"],
            "invariance_ok": inv["changed"] == sorted(delta) and inv["same_keys"] and inv["max_delta_error"] < 1e-5,
-           "max_delta_error": inv["max_delta_error"], "sha256": inv["sha256"], "rel_norm": inv["rel_norm"]}
+           "max_delta_error": inv["max_delta_error"], "sha256": inv["sha256"], "rel_norm": inv["rel_norm"],
+           "timing_s": dict(zip(("load", "edit", "save", "invariance"), np.round(np.diff(tm), 2).tolist()))}
     json.dump(man, open(os.path.join(out_root, "manifest.json"), "w"), indent=1)
     return {k: man[k] for k in ("scale", "invariance_ok", "max_delta_error", "sha256")} | {"tensors": len(delta)}
 
