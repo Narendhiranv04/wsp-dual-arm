@@ -2,7 +2,20 @@
 
 A research prototype for causal, post-training weight-space modification of bimanual coordination in ACT and π0.5 on RoboTwin 2.0, on dual ALOHA-AgileX and dual Franka Panda.
 
-**Status:** simulator and expert-task audit done (P1a); no policy results yet. The target is selective coordination, not generic task repair.
+The target is selective coordination, not generic task repair. All edits are forward-only weight writes on pretrained checkpoints; there is no training.
+
+**Status (2026-12-15)**
+- **ACT, Gym-ALOHA transfer_cube** (strengthen the receiver's waiting at the handover):
+  - two clean accepted edits, E05 and E03 (sealed tests +0.55 and +0.46 held success), plus a clean deterministic map pick;
+  - E09 is provisional, and one edit was rejected as a stationary-arm solution;
+  - evidence: [07_E05_EVIDENCE](docs/07_E05_EVIDENCE.md).
+- **Localisation comparison, part A:** the map-selected tensor was accepted, but it is not distinguishable from matched random localisation (p = 0.24). Part B (agent arms) is pre-registered.
+- **ACT, DuoBench FR3 carry_pot** (suppression): every edit strong enough to move dependence broke competence, so no edit was accepted.
+- **π0.5, RoboTwin:**
+  - lift_pot was admitted, but its closed-loop control lost nominal success (−0.25), so it was not accepted;
+  - pick_dual_bottles suppression (G4S.2) is in progress: the right arm's closed-loop responses are above noise, and fit and selection come next;
+  - place_dual_shoes stage 1 is queued.
+- **π0.5, DuoBench:** excluded, because competence is 0.24–0.32, below the 0.40 gate.
 
 ## Research notes
 - [Research charter](docs/01_RESEARCH.md)
