@@ -1709,7 +1709,7 @@ An arm passing all three goes to its own stage-2 registration, made before any f
 
 *Reporting.* Each hypothesis is reported as supported, refuted or inconclusive, with its numbers. The result decides how the preservation metric must change (phase coverage, gripper weighting, closed-loop nominal check). Any such change is a new protocol version.
 
-**PRES-1 interim results** (2026-12-16 01:00–01:30, CPU analyses of existing data; `pick_dual_bottles/pres1/{events,coverage}.json`, `python -m wsp.pres1`).
+**PRES-1 interim results** (2026-12-16 00:45–01:00, CPU analyses of existing data; `pick_dual_bottles/pres1/{events,coverage}.json`, `python -m wsp.pres1`).
 
 *Analysis 2: critical events* (right arm x0.5, G4S.2 validation, 20 original-competent scenes; executed 14-dim commands).
 - **Divergence starts immediately.** The first step at which any command differs by more than 0.1 has a median of 6 between original and edited. Between two independent original runs on the same seeds it is 54, and 6 of 17 such pairs never differ by that much.

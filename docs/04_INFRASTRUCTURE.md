@@ -249,3 +249,11 @@ Measured so far:
 - **Capture-failure streak:** the right fresh-replication run then failed at capture on 6 consecutive server starts (19:31–19:45), all on the same inductor-compiled partition (a cuDNN call, `CUDNN_STATUS_INTERNAL_ERROR_DEVICE_ALLOCATION_FAILED` during CUDA-graph recording). Under the old rt_watch rule this would have given up the run.
 - **Single stream vs two streams (validation, 20:02–22:06):** with the left arm held, the right arm's validation runs (original right-held, original left-held, edited right-held) had 2 stalls and 0 capture failures in 2 h over 5 server starts. Over the two-stream hour before, the streams had 7 stalls and 7 crashes.
 - **schedS12 (coverage rule):** see docs/03, G4S.2 step 5.
+
+**Workload interleaving (owner 2026-12-16; resource classes in `05_ROADMAP.md`).**
+- **GPU job queue (`gpuq`):** jobs carry a class, R (a RoboTwin stream), L (lab GPU compute) or Q (local LLM serving). The queue runs the lowest-numbered job when no GPU job of any class is running, external ones included: arm drivers, RoboTwin client or server, fit, compose, parity, offline replay, llama-server. It waits 120 s before a start, so a driver between two of its runs is not overrun. The place_dual_shoes stage-1 resume and the pick_dual_bottles compose allocation re-runs, which used to wait on fixed conditions and could have started together, are now queue jobs.
+- **Two lab jobs at once:** during a fit window, a second class-L job may run beside it (no rendering) if MemAvailable is at least 70 GB (schedS13: PRES-1 offline analysis and the G4S.3-R1 offline gates).
+- **Class-C backend:**
+  - ACT runs on the CPU (`WSP_DEVICE=cpu`, `CUDA_VISIBLE_DEVICES=`), with MuJoCo rendering through Mesa EGL (`__EGL_VENDOR_LIBRARY_FILENAMES=…/50_mesa.json`). It creates no GPU context, so it can run beside a RoboTwin stream.
+  - Measured on Gym-ALOHA transfer_cube: about 14 s per episode at batch 1, 27 s with 4 BLAS threads beside other work.
+  - CPU rendering and inference are not bit-identical to GPU, so a CPU backend is admitted per task by re-measuring competence on the screening seeds. Every CPU experiment runs original and edited policies on the same backend.
