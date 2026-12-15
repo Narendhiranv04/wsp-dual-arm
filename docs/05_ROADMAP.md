@@ -66,6 +66,16 @@ Hard limit: 1,000 physical lines per project-owned file (owner decision, 2026-12
   - **C**, CPU-only work (analysis; ACT on CPU once its backend is admitted): runs beside anything, with thread caps.
   - The scheduler fills R with the priority queue and inserts L/Q windows between R jobs.
 - **Efficiency audit:** completed as part of the infrastructure work (`04_INFRASTRUCTURE.md`).
+- **Front status (2026-12-16, 01:20):**
+  1. **π0.5 editing and suppression.**
+     - G4S.2 left arm: finite-difference probes 15/44.
+     - G4S.3-R1 (right arm): queued as an R job.
+     - PRES-1: interim results posted; analyses 3–4 run in the left fit window.
+  2. **ACT cross-embodiment (DuoBench FR3):** CPU-backend admission of carry_pot and transfer_gate is running. A target registration follows admission.
+  3. **Coordination taxonomy expansion:** place_dual_shoes stage 1 is queued (R).
+  4. **Composition (COMP-1, E05 + E03):** pre-registered; checkpoints built and verified; validation running on the CPU.
+  5. **Localisation and agentic comparisons:** part B pairs 6–10 are queued (Q) between R jobs.
+  6. **Adaptive coordination (ADAPT-1):** pre-registered; it starts on the CPU when DuoBench admission ends.
 
 ## Current status
 - P0a (2026-12-08, complete): read-only local/remote/server/upstream audit. Measured: one 48 GB Blackwell GPU (compute capability 12.0) and adequate project storage; exact server details are kept private. Unresolved: RoboTwin pins `torch==2.4.1` and XPolicyLab ACT pins PyTorch 2.0/CUDA 11.8, both unlikely to support sm_120; the released π0.5 RoboTwin co-train checkpoint is an Orbax/JAX checkpoint (step 29999) served by openpi (`jax[cuda12]==0.5.3`, `torch==2.10.0`); no released ACT RoboTwin checkpoint found. GPU compatibility must be smoke-tested before large downloads.
