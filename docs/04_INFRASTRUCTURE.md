@@ -252,6 +252,14 @@ Measured so far:
 
 **Workload interleaving (owner 2026-12-16; resource classes in `05_ROADMAP.md`).**
 - **GPU job queue (`gpuq`):** jobs carry a class, R (a RoboTwin stream), L (lab GPU compute) or Q (local LLM serving). The queue runs the lowest-numbered job when no GPU job of any class is running, external ones included: arm drivers, RoboTwin client or server, fit, compose, parity, offline replay, llama-server. It waits 120 s before a start, so a driver between two of its runs is not overrun. The place_dual_shoes stage-1 resume and the pick_dual_bottles compose allocation re-runs, which used to wait on fixed conditions and could have started together, are now queue jobs.
+- **Queue order (2026-12-16, 01:00):**
+  1. 20 G4S.3-R1, the right arm (R);
+  2. 25 part B agent pair 6 (Q);
+  3. 30 place_dual_shoes stage 1 resume (R);
+  4. 35/45/55/65 part B pairs 7–10 (Q);
+  5. 80 compose allocation (L).
+
+  A part B job starts the local Qwen server, runs the map and no-patch sessions of one pair, and stops the server on exit. The agents' ACT tools run on the GPU, as in pairs 1–5, so the pooled arms share one backend. Agent sessions alternate with R jobs instead of waiting for the π0.5 arms to finish.
 - **Two lab jobs at once:** during a fit window, a second class-L job may run beside it (no rendering) if MemAvailable is at least 70 GB (schedS13: PRES-1 offline analysis and the G4S.3-R1 offline gates).
 - **Class-C backend:**
   - ACT runs on the CPU (`WSP_DEVICE=cpu`, `CUDA_VISIBLE_DEVICES=`), with MuJoCo rendering through Mesa EGL (`__EGL_VENDOR_LIBRARY_FILENAMES=…/50_mesa.json`). It creates no GPU context, so it can run beside a RoboTwin stream.

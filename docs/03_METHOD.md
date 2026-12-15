@@ -1725,3 +1725,36 @@ An arm passing all three goes to its own stage-2 registration, made before any f
 - **H1, unmeasured** for off-distribution states: the edited policy's own states are not covered by construction. Neither part can be quantified further without new captures; analysis 3 will capture them.
 
 *Scheduled:* analyses 3–4 (phase and dimension drift on pair samples; linear against composed) run in the next lab-GPU window, beside the left fit (schedS13). Captures from steps 0–30 and of edited-policy states, and the closed-loop dose (analysis 5), are class R and are queued after the G4S.2 left arm.
+
+### COMP-1: composition of verified ACT edits (pre-registered 2026-12-16, before any composed checkpoint exists)
+
+**Question.** Two independently accepted edits repair the same coupling: E05 (EMMET, `encoder.layers.1.linear2`) and E03 (EMMET, `encoder.layers.0.linear2`); both target transfer_cube C2, left receiver. Does their sum, written once into the weights, keep the repair and the task, or do the edits interfere?
+
+**Edit.** One persistent checkpoint: original + ΔE05 + ΔE03, where Δ is each sealed artifact's parameter difference against the original (sha256 of E05 7d71baf6…, E03 ef13013a…; checked first). There is no refit, fitting or new coefficient. The two edits change disjoint tensors; `wsp.comp1 build` refuses overlapping ones and verifies on reload that exactly those two tensors changed and that the realised change equals the sum (relative error below 1e-5). E09 shares tensors with both and is excluded.
+
+**Conditions** (`wsp.comp1 run`): original, E05, E03, composed (1·ΔE05 + 1·ΔE03), and half (0.5·ΔE05 + 0.5·ΔE03, descriptive only: the same edits at about half the summed size).
+
+**Episodes.** The E05/E03 protocol (G3): left arm held 1 s at stage-2 entry, replan-on-release executor, matched sham, and the nominal run. One process per condition group, each repeating the original; the original must reproduce episode for episode, or the run is void.
+
+**Seeds.** New splits added before any use:
+- validation: `comp_validation`, seeds 400–449 (n = 50);
+- sealed test: `final_test_v3`, seeds 3000–3049 (n = 50), run once, only if validation accepts.
+
+A seed counts in a comparison when both conditions reach stage 2 in their nominal run.
+
+**Backend.** Every condition runs on the same backend. The CPU class-C backend is used if it is admitted for this task (see `04_INFRASTRUCTURE.md`); otherwise the GPU, as a class-L queue job. E05 and E03 were measured on the GPU, so their single-edit rows here are also a fresh-seed, same-backend replication (reported, not a criterion).
+
+**Criteria** for the composed checkpoint. All use paired differences per seed, with a 95% bootstrap CI over seeds (2,000 resamples, fixed RNG). The non-inferiority margin is 0.10.
+- **C1, target:** held success above the original, with CI lower bound > 0.
+- **C2, preservation:** sham and nominal success each not below the original by more than the margin (CI lower bound > −0.10).
+- **C3, non-antagonism:** held success not below the better single edit by more than the margin (CI lower bound > −0.10). The better single edit is the one with the higher held success rate on the same split.
+- **Accept** when C1–C3 all hold on validation; the sealed test then reruns original, E05, E03 and composed once, scored by the same rules. Nothing is refitted, rescaled or re-run after either result.
+
+**Reported, not criteria:**
+- **Interaction:** the per-seed composed change minus the sum of the two single changes, for held success and drops. Negative values mean saturation (the expected outcome: E03's own dose curve saturates at ×1.0–1.5); a CI excluding 0 is named as sub- or super-additive.
+- The half composition's changes.
+- Drop events (giver release without receiver contact).
+
+**Power statement.** Held success rises from about 0.45 to about 0.9 for each single edit (validation and sealed tests). With n ≈ 45 paired seeds, C1 is well powered. C3 detects antagonism larger than the margin but cannot separate small interference from saturation.
+
+**Next registration, not this one:** a three-way composition adding the grid map pick (rank_one, encoder L2). It needs its own registration after COMP-1 reports.

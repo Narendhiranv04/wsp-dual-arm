@@ -6,3 +6,5 @@ calibration: [200, 250]    # contrast/protection activations used to compute edi
 validation:  [300, 350]    # development acceptance of candidate edits
 final_test:  [1000, 1100]  # sealed; evaluated once per locked edit
 final_test_v2: [2000, 2100]  # replaces final_test for carry_pot (1000-1049 opened 2026-12-10); sealed
+comp_validation: [400, 450]  # COMP-1 composition validation (added 2026-12-16 before any use; never used before)
+final_test_v3: [3000, 3100]  # COMP-1 sealed test (added 2026-12-16; sealed; run once per locked composition)
