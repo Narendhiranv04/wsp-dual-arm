@@ -270,4 +270,10 @@ Measured so far:
   - **DuoBench FR3, carry_pot and transfer_gate:** admission running (GPU 33/50 and 20/50).
   - **Load:** three CPU jobs (DuoBench admission and two COMP-1 processes) bring the 24-core host to a load of about 20. RoboTwin stalls are watched in this window. Mesa llvmpipe starts one render thread per core in each process by default, which oversubscribes the host. New class-C jobs set `LP_NUM_THREADS=2` (ADAPT-1 onwards); the three jobs already running were left as started. First RoboTwin stall beside them: 01:50, 40 min after they started, in line with the single-stream rate (2 in 2 h). A guard (`cpu_guard`) pauses the DuoBench admission (SIGSTOP) if the left probes reach 3 stalls. Two more stalls followed, at 02:32 and 02:43: 3 in about 95 min, roughly twice the single-stream rate. The guard paused the DuoBench admission at 02:44.
   - `duo_resume` restarts it (SIGCONT, progress kept) after 10 minutes with no RoboTwin client or policy server, for example in the left fit window.
+  - **Stall record beside class-C jobs (left G4S.2 probes):**
+    - **Before (no class-C job):** 0 stalls in 13 probes, about 2 h.
+    - **Uncapped jobs, 00:53–03:52:** 7 stalls, at 01:50, 02:32, 02:43, 02:59, 03:09, 03:24 and 03:39. The DuoBench job was paused from 02:44.
+    - **Capped COMP-1 sealed test, from 03:53 (host load 6–7):** 3 stalls, at 04:19, 04:35 and 04:44.
+    - **Reading:** stalls began when class-C jobs began. They did not fall when the host load fell from about 24 to about 6. Load is therefore not the mechanism; something else these jobs share with the SAPIEN renderer may be (Mesa/EGL, memory bandwidth), or the onset is a coincidence.
+    - **Open: a no-class-C control.** When the R stream restarts after the left fit, its first 2 h run with no class-C job, and its stall rate is compared with these windows. Until then, the DuoBench admission stays paused outside R-free windows.
   - Rule from this point: an uncapped llvmpipe job does not run beside an R stream. Class-C jobs beside R set `LP_NUM_THREADS=2` and BLAS threads to 4, at most three jobs.
