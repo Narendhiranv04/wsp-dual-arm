@@ -79,7 +79,7 @@ def _episodes(L, task, arm, trig, hold, seeds):
     return rows
 
 
-def run(task, arm, stage, seconds, conds, split, n, work, out, protocol="G3"):
+def run(task, arm, stage, seconds, conds, split, n, work, out, protocol="G3", trigger=None):
     """Paired episodes for 'original' and every condition (name -> saved checkpoint dir). The edit is written into the
     one loaded policy and removed again after each condition (same env object, executor and backend for all).
     A finished condition is kept in `out` + '.partial' so an interrupted run resumes without repeating it."""
@@ -87,10 +87,10 @@ def run(task, arm, stage, seconds, conds, split, n, work, out, protocol="G3"):
     L = LB.Lab(work, protocol=protocol)
     AD.PROTO = protocol
     seeds = L._seeds(split, n)
-    hold, trig = int(round(float(seconds) * L._hz(task))), f"stage:{int(stage)}"
+    hold, trig = int(round(float(seconds) * L._hz(task))), trigger or f"stage:{int(stage)}"
     part = out + ".partial"
     res = json.load(open(part)) if os.path.exists(part) else {"conditions": {}}
-    res.update({"probe": "comp1", "task": task, "held_arm": arm, "stage": int(stage), "hold_s": float(seconds),
+    res.update({"probe": "comp1", "task": task, "held_arm": arm, "stage": int(stage), "trigger": trig, "hold_s": float(seconds),
                 "split": split, "seeds": seeds, "backend": os.environ.get("WSP_DEVICE", "cuda"), "protocol": protocol})
     p = L._policy(task)[0]
     prm = dict(p.named_parameters())
@@ -201,6 +201,7 @@ def main():
     ap.add_argument("--arm", default="left")
     ap.add_argument("--stage", type=int, default=2)
     ap.add_argument("--seconds", type=float, default=1.0)
+    ap.add_argument("--trigger", help="run: hold onset other than stage entry (start | grasp:<arm> | release:<arm>)")
     ap.add_argument("--split", default="comp_validation")
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--work")
@@ -216,7 +217,7 @@ def main():
     else:
         conds = [tuple(c.split("=", 1)) for c in a.cond]
         r = run(a.task, a.arm, a.stage, a.seconds, conds, a.split, a.n,
-                a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), a.out)["summary"]
+                a.work or os.path.join(os.path.dirname(os.path.abspath(a.out)), "lab"), a.out, trigger=a.trigger)["summary"]
     tmp = a.out + ".tmp" if a.what == "score" else None
     if tmp:
         json.dump(r, open(tmp, "w"), indent=1, default=float)

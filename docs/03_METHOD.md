@@ -1764,3 +1764,45 @@ A seed counts in a comparison when both conditions reach stage 2 in their nomina
 - half: sha256 82b0f8e5…
 
 Gym-ALOHA ACT on the CPU backend was admitted (42/50, against 40/50 on the GPU). Validation started at 01:09 on that backend with two processes, A (E05, E03) and B (composed, half). Expected wall time is about 2–3 h.
+
+### ADAPT-1: do the repaired couplings adapt to unseen perturbations? (pre-registered 2026-12-16, before any ADAPT-1 run)
+
+**Question (front 6, adaptive coordination).** E05 and E03 were found, accepted and sealed with one perturbation: the left receiver held 1 s at stage-2 entry. Under that hold, the giver now keeps the cube until the receiver grasps it. Two readings are possible:
+- **Adaptive:** the edited policy keeps waiting for the receiver's grasp event, whatever the hold's length or onset.
+- **Setting-specific:** it has absorbed a fixed delay that matches the 1 s hold.
+
+The two predict different outcomes under hold lengths and onsets that the edits never saw.
+
+**Edits:** the sealed E05 and E03 artifacts (sha-checked), unchanged; nothing is fitted or scaled.
+
+**Settings** (one `wsp.comp1 run` each; original, E05 and E03 in the same process, so pairing is per seed):
+
+| Setting | Held arm | Onset | Hold | Role |
+|---|---|---|---|---|
+| left_s2_1s | left | stage-2 entry | 1 s | reference (the accepted setting, fresh seeds) |
+| left_s2_0.5s | left | stage-2 entry | 0.5 s | novel |
+| left_s2_2s | left | stage-2 entry | 2 s | novel |
+| left_s2_3s | left | stage-2 entry | 3 s | novel |
+| left_start_2s | left | episode start | 2 s | novel onset (stage-1 and stage-2 entry coincide within a step on most seeds, so an earlier stage trigger would not differ) |
+| right_s2_1s | right (giver) | stage-2 entry | 1 s | other direction: preservation only |
+
+**Seeds and backend.** The new split `adapt_validation`, seeds 500–549 (n = 50), on the admitted CPU backend (class C).
+
+**Per-setting criteria** (`wsp.adapt1`, paired per seed, 95% bootstrap CI):
+- **Testable:** a left-held setting tests repair only if the original drops the cube in at least 20% of its held runs. Without drops there is nothing to repair.
+- **Repair:** drop change CI upper bound < 0, and held-success change CI lower bound > 0.
+- **Preserved:** sham and nominal success each with CI lower bound > −0.10.
+
+**Classification per edit** (over the testable novel left-held settings):
+- **adaptive:** repair in all of them;
+- **partly adaptive:** repair in some;
+- **setting-specific:** repair in none;
+- **untestable:** no novel setting is testable.
+
+The reference setting is reported as a same-backend replication and is not part of the class. The right-held setting enters only the preservation report.
+
+**Confirmation.** If an edit is classed adaptive or partly adaptive, its repaired novel settings are rerun once on sealed seeds 3050–3099 (`final_test_v3`, disjoint from COMP-1's 3000–3049), scored by the same rules. Nothing is re-run or reselected after either result.
+
+**What it cannot show.** Behavioural recomposition (a new relational strategy on held-out contexts) is not tested here. ADAPT-1 asks only whether an existing repaired dependence tracks the partner's event or a fixed time.
+
+**Schedule.** Class C. It starts when DuoBench admission or COMP-1 validation frees CPU, with at most three CPU jobs at once beside a RoboTwin stream.
