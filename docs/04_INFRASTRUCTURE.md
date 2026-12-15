@@ -232,3 +232,11 @@ Measured so far:
 - **Switch:** both candidates are off unless `runs/.replay_opt` exists. That file is read each time a setting is used.
 - **Parity gate (schedS9):** it holds the left `fit` at start, after schedS8 has paused the right stream. `perf.parity` then recomputes 2 of the right arm's 22 columns (g, D, P, T and P0) on the production path with both candidates on, and compares them with the right fit's cached result from the original code. The switch is written only if every array is bit-identical. Otherwise the original path stays.
 - **Unit tests:** the switch, and unique-sample replay giving identical rows with one replay per distinct sample.
+
+**Policy-server CUDA-graph capture failures (item 4, measured 2026-12-15).**
+- **What happens:** the openpi server's `torch.compile` capture fails at its first inference (cuDNN allocation during capture, then `cudaErrorStreamCaptureInvalidated`).
+- **Frequency:** across all pick_dual_bottles and lift_pot rt_watch logs, it hit 33–60% of server starts: 25 of 75 in the right-arm FD probes, 3 of 5 at the start of right-arm selection, and 13 of 29 in the lift_pot controls.
+- **Not caused by co-running workloads:** it occurred with only one stream and no compose running.
+- **Cost per failure:** about 2–2.5 min, made up of client scene setup and 50 steps (about 40 s), the 30 s watchdog pause and the server reload (about 55 s).
+- **Fixes not adopted mid-experiment:** changing the server's compile mode could change the served actions between runs that are compared within an experiment. It is a candidate only for a new experiment, after behavioural parity.
+- **Watchdog change adopted:** a capture failure is still restarted within the attempt budget, but no longer counts toward rt_watch's 6-consecutive-crash give-up. At these rates six failures in a row are plausible over a long run, and a give-up would leave a partial run. The watchdog logs the event as `policy-server capture failure`, and `perf.infra_loss` counts it as a crash.

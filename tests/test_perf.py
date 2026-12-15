@@ -102,6 +102,10 @@ def test_infra_loss_counts_stalls_and_crashes():
                      "=== watchdog: client crashed rc=1, restart (attempt 2) 00:01:00", "=== server up 00:02:00"])
     r = PF.infra_loss(log)
     assert r["stalls"] == 1 and r["crashes"] == 1 and r["lost_s"] == 400 + 60 + 180   # crash: 23:59:00 -> 00:02:00
+    cap = PF.infra_loss("\n".join(["=== server up 10:00:00", "=== client exit 1 10:00:40",
+                                    "=== watchdog: policy-server capture failure at startup, restart (attempt 1) 10:00:41",
+                                    "=== server up 10:02:10"]))
+    assert cap["crashes"] == 1 and cap["lost_s"] == 130
 
 
 def test_replay_opt_switch_file(tmp_path, monkeypatch):

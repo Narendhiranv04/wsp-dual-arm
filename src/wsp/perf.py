@@ -144,7 +144,8 @@ def _clock(lines, pat):
 def infra_loss(log_text):
     """Wall time lost to watchdog events in one rt_watch log. Stall: its age plus the gap to the next server start.
     Crash: from the failed attempt's server start to the next server start (the whole failed attempt)."""
-    ev = _clock(log_text.splitlines(), r"=== (?P<k>server up|watchdog: stalled (?P<a>\d+)s|watchdog: client crashed)"
+    ev = _clock(log_text.splitlines(), r"=== (?P<k>server up|watchdog: stalled (?P<a>\d+)s|watchdog: client crashed"
+                                       r"|watchdog: policy-server capture failure)"
                                        r".*?(?P<t>\d\d:\d\d:\d\d)")
     lost, n_stall, n_crash, prev_up = 0.0, 0, 0, None
     for i, (t, m) in enumerate(ev):
