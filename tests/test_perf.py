@@ -102,3 +102,34 @@ def test_infra_loss_counts_stalls_and_crashes():
                      "=== watchdog: client crashed rc=1, restart (attempt 2) 00:01:00", "=== server up 00:02:00"])
     r = PF.infra_loss(log)
     assert r["stalls"] == 1 and r["crashes"] == 1 and r["lost_s"] == 400 + 60 + 180   # crash: 23:59:00 -> 00:02:00
+
+
+def test_replay_opt_switch_file(tmp_path, monkeypatch):
+    f = tmp_path / "opt.json"
+    monkeypatch.setenv("WSP_REPLAY_OPT", str(f))
+    assert PF.opt("unique_outputs") is None                       # no file: the original path
+    f.write_text(json.dumps({"unique_outputs": True, "prefix_max_cached": 1600}))
+    assert PF.opt("unique_outputs") is True and PF.opt("prefix_max_cached") == 1600
+    monkeypatch.setenv("WSP_REPLAY_OPT", "off")
+    assert PF.opt("prefix_max_cached", 7) == 7
+
+
+def test_unique_outputs_replays_each_sample_once_and_is_identical(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from wsp import allocate as AL, contrast as C
+    pol = SimpleNamespace(model=SimpleNamespace(paligemma_with_expert=1), named_parameters=lambda: [])
+    seen = []
+
+    def fake_replay(p, ids, pos):                                   # output depends only on the sample id
+        ids = np.asarray(ids).ravel()
+        seen.append(len(ids))
+        return np.stack([np.full((3, 2), np.sin(i) * 1e-3 + i) for i in ids])
+    monkeypatch.setattr(C, "replay", fake_replay)
+    A = {"base_tok": np.array([5, 2, 5, 9, 2, 2, 7]), "pos": None}
+    idx = [0, 1, 2, 3, 4, 5, 6]
+    f = tmp_path / "opt.json"
+    monkeypatch.setenv("WSP_REPLAY_OPT", str(f))
+    ref = AL.outputs(pol, A, idx, "base")
+    f.write_text(json.dumps({"unique_outputs": True}))
+    out = AL.outputs(pol, A, idx, "base")
+    assert np.array_equal(out, ref) and seen == [7, 4]

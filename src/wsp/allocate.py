@@ -57,8 +57,17 @@ def applied(pol, edits):
 
 
 def outputs(pol, A, idx, which, edits=None):
+    """Hook-free replay of the pair rows `idx`. pi0.5 rows are stored sample ids and a sample's output depends only
+    on its id (batch 1, the same fixed noise for every row), so with the adopted `unique_outputs` each distinct sample
+    is replayed once and the rows are gathered (bit-identical; perf.parity)."""
+    from . import perf as PF, pi05 as PI
+    ids = A[f"{which}_tok"][idx]
     with applied(pol, edits or {}):
-        return C.replay(pol, A[f"{which}_tok"][idx], A["pos"])
+        if PI.is_pi05(pol) and PF.opt("unique_outputs"):
+            u, inv = np.unique(np.asarray(ids).ravel(), return_inverse=True)
+            PF.add(outputs_rows=len(inv), outputs_unique=len(u))
+            return C.replay(pol, u, A["pos"])[inv]
+        return C.replay(pol, ids, A["pos"])
 
 
 def _value_input(a, k):

@@ -1525,6 +1525,26 @@ The remaining 15 tensors have |b| ≤ 0.10.
 
 *Provenance.* These values come from `responses_preview.json`, written by schedS6 from the same files. The driver's own `responses.json` is computed identically when it resumes.
 
+**G4S.2 step 4 result: right-arm fit** (2026-12-15, 13:43–18:22; `g4s2_right/fit.json`).
+
+*Coefficients.* Signs are mixed across all 22 tensors and every |c| is at most 1.14. The largest magnitudes are L6 o_proj −1.14, L6 down +1.12, L17 down +1.07 and L15 down +0.85. The linear closed-loop prediction is Σ −b·c = 0.91 less waiting. That exceeds the baseline of 0.308, so it is a first-order extrapolation, not an expected effect size.
+
+*Offline check on held-out discovery scenes (8 scenes, before any closed-loop selection).* The scene_wait_gain column is the change in waiting with its 95% CI, so a negative value means less waiting.
+
+| Strength | Normal drift (RMS) | Protected ratio | scene_wait_gain [95% CI] |
+|---|---|---|---|
+| 0.5 | 0.0089 | 0.997 | −0.013 [−0.018, −0.008] |
+| 1.0 | 0.0198 | 0.990 | −0.028 [−0.052, −0.010] |
+| 1.5 | 0.0409 | 0.998 | −0.036 [−0.077, +0.001] |
+| 2.0 | 0.136 (above the 0.06 limit) | 1.105 | −0.055 [−0.110, +0.001] |
+
+*Offline vs closed-loop agreement, per tensor.*
+- **Fit:** across the 22 unit edits, the offline waiting gain g (calibration replay) barely predicts the closed-loop response b. Pearson r is 0.09, Spearman ρ is 0.10, and the signs agree for 10 of 22 tensors (7 of the 12 whose closed-loop CI excludes 0).
+- **Example:** L12 o_proj has the largest closed-loop effect (+0.309) but only g = 0.045 offline. L12 down_proj has opposite signs (b +0.143, g −0.010).
+- **Interpretation:** this is measured evidence for the offline vs closed-loop localisation discrepancy that the owner asked to investigate. The offline proxy, a single-step replay on fixed observations, does not rank which tensors change closed-loop waiting. G4S.2 therefore fits on the closed-loop responses, with the offline metrics used only for the drift and protected-ratio constraints. The strength is chosen by closed-loop selection (step 4b) and not by offline gain.
+
+*Next.* Selection runs strengths 0.5, 1, 1.5 and 2 in order on discovery scenes 1–10 from 200200 until one passes, then replicates that strength on fresh scenes 11–20 without refitting. It started at 18:22.
+
 **G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
 
 *Why.* The registered confirmation did not say what happens when the edited runs lack one of the original's competent scenes. That can happen through a hung-seed skip, an expert-check failure on a reference-eligible seed, or the seed budget. In code, such a gap raised an error. The rules below fill that undefined case conservatively. They change no threshold.

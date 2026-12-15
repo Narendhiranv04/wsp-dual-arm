@@ -134,9 +134,10 @@ def _prefix(pol, store, ids, batch=1):
     req = list(dict.fromkeys(int(i) for i in ids))
     todo = [i for i in req if i not in store.kv]
     PF.add(prefix_calls=1, prefix_requested=len(req), prefix_hits=len(req) - len(todo))
-    if len(store.kv) + len(todo) > store.max_cached:
+    cap = int(PF.opt("prefix_max_cached") or store.max_cached)       # adopted: >= the split's working set
+    if len(store.kv) + len(todo) > cap:
         PF.add(prefix_full_evictions=int(bool(store.kv)), prefix_evicted=len(store.kv),
-               prefix_overflow_calls=int(len(req) > store.max_cached))
+               prefix_overflow_calls=int(len(req) > cap))
         store.kv.clear()
         todo = req
     PF.add(prefix_computed=len(todo))

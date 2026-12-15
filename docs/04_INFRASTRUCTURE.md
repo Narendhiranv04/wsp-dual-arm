@@ -206,3 +206,29 @@ The protocol, sample sizes, controls, thresholds and physics are unchanged, and 
 Measured so far:
 - **Right-arm FD probes (01:39–06:59):** 106 min lost (6 stalls, 25 startup capture crashes), about 33% of the stage's wall time. The stalls all fell in the window when a compose was running.
 - **place_dual_shoes stage 1:** 3.5 h lost on the left arm and 2.6 h on the right, to 52 render stalls in total, all with a compose running.
+
+**Right `g4s2 fit` profile (13:43–18:22, alone on the GPU; `runs/profiles/20261215T134305_238892.json`).** It was the first sweep with these inputs, so it missed the `_linear` cache once and has written it.
+
+| Stage | Wall time | Share |
+|---|---|---|
+| Whole process | 16,736 s (4.65 h) | 100% |
+| `_linear` sweep (100 replay calls, 102,180 replayed rows) | 16,384 s | 98% |
+| – denoising (10 flow steps, batch 1) | 10,731 s | 64% |
+| – prefix KV recomputation | 5,532 s | 33% |
+| – KV host-to-device copies (1.82 TB) | 404 s | 2.4% |
+
+- **Resources:** GPU utilisation averaged 60.6% (p90 96.6%), VRAM peaked at 9.9 GB, host RSS at 31.7 GB, and free host RAM never fell below 93 GB.
+- **Compose, for comparison:** GPU utilisation 21.3% on average over 4.2 h. Compose is CPU-bound.
+- **Prefix KV cache:** it hit 1.9% of the time (1,280 hits out of 66,490 requests) and was fully cleared 89 times. The calibration split's working set is 1,442 unique samples (334 base and 1,108 counterfactual) against a cap of 1,200. Every call that alternates between base and counterfactual rows therefore overflows and clears.
+- **Repeated identical forward passes:** a base call replays 1,108 rows that cover only 334 distinct samples. Each row's output depends only on its sample id (batch 1, one fixed noise tensor for every row), so 70% of base-call denoising repeats identical evaluations.
+- **Dominant bottleneck:** this lab-replay sweep is the dominant measured bottleneck of an arm, together with render stalls when lab compute overlaps RoboTwin, which are now removed by scheduling. The sweep holds the GPU exclusively for hours, because no RoboTwin stream may run beside it.
+
+**Candidates tested before adoption (`perf.opt`, `perf.parity`).**
+- **Two candidates:**
+  - Size the prefix KV cache to the split's working set: `prefix_max_cached` 1,600, about 28 GB of host RAM.
+  - Replay each distinct sample once in hook-free output replays and gather the rows (`unique_outputs`).
+- **Expected effect:** prefix work falls to one computation per sample (about 2 min instead of 92), and denoising falls by about 35% (1,442 instead of 2,216 rows per base and counterfactual pair). Together that is about 2.1 h instead of 4.65 h per sweep.
+- **Not adopted:** batched replay. It is within 0.0046 of native, but that is comparable to the measured drift per unit edit (0.004–0.036). It would need its own protocol version.
+- **Switch:** both candidates are off unless `runs/.replay_opt` exists. That file is read each time a setting is used.
+- **Parity gate (schedS9):** it holds the left `fit` at start, after schedS8 has paused the right stream. `perf.parity` then recomputes 2 of the right arm's 22 columns (g, D, P, T and P0) on the production path with both candidates on, and compares them with the right fit's cached result from the original code. The switch is written only if every array is bit-identical. Otherwise the original path stays.
+- **Unit tests:** the switch, and unique-sample replay giving identical rows with one replay per distinct sample.
