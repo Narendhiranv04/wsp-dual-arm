@@ -13,7 +13,7 @@ The target is selective coordination, not generic task repair. All edits are for
 - **ACT, DuoBench FR3 carry_pot** (suppression): every edit strong enough to move dependence broke competence, so no edit was accepted.
 - **π0.5, RoboTwin:**
   - lift_pot was admitted, but its closed-loop control lost nominal success (−0.25), so it was not accepted;
-  - pick_dual_bottles suppression (G4S.2) is in progress: the right arm's closed-loop responses are above noise, and fit and selection come next;
+  - pick_dual_bottles suppression (G4S.2): the right arm was rejected in validation (waiting −0.19, but nominal success 1.0 → 0); the left arm is running;
   - place_dual_shoes stage 1 is queued.
 - **π0.5, DuoBench:** excluded, because competence is 0.24–0.32, below the 0.40 gate.
 

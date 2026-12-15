@@ -1573,6 +1573,21 @@ The remaining 15 tensors have |b| ≤ 0.10.
   - `confirm` reads only those scenes (S and U), and it already scores an edited nominal failure as 0.
   - schedS12 therefore stops an edited full run once every original-competent scene of its paired original run has a row. This changes no confirm input, and it saves about 40 h of runs whose rows would never be read.
   - Disclosure: it was introduced after the nominal failures above had been seen.
+- **Confirmation, validation: REJECTED** (23:04, `g4s2_right/confirm_val.json`; frozen rules unchanged). 20 original-competent scenes; missing fractions: target 0, full run 0, untargeted 0.05 (202023, an expert-check drop).
+
+| Check | Value [95% CI] | Limit | Pass |
+|---|---|---|---|
+| Target waiting, median paired change | −0.192 [−0.309, −0.134] (original median 0.347) | ≤ −0.087 | yes |
+| Held success | −0.93 [−1.00, −0.85] | ≥ −0.10 | no |
+| Sham success | −0.95 [−1.00, −0.85] | ≥ −0.10 | no |
+| Nominal success | −1.00 [−1.00, −1.00] | ≥ −0.10 | no |
+| Nominal time ratio | none (no edited success) | ≤ 1.10 | no |
+| Untargeted waiting | none (the edited policy never reaches release) | ≤ +0.10 | no |
+| Complete (missing ≤ 10%) | yes | | yes |
+
+  - Non-inferiority (reported only): held, sham and nominal are all inferior, with lower CI bounds of −1.0 against the −0.10 margin.
+  - The right-arm edit is **rejected**. The sealed final test (209000) was not run and stays sealed for any later edit.
+  - The waiting reduction replicated in a third, independent scene set, but it comes with a near-total loss of task success under every condition.
 - **Protocol lesson (recommendation, not applied):** G4S.2 has no edited nominal-competence check before validation. A future version (G4S.3) should run the edited model unheld on the selection scenes as a pre-registered selection gate. It is not applied to the left arm, whose registered protocol stays unchanged (owner directive).
 
 **G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
