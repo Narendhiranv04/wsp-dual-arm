@@ -240,3 +240,10 @@ Measured so far:
 - **Cost per failure:** about 2–2.5 min, made up of client scene setup and 50 steps (about 40 s), the 30 s watchdog pause and the server reload (about 55 s).
 - **Fixes not adopted mid-experiment:** changing the server's compile mode could change the served actions between runs that are compared within an experiment. It is a candidate only for a new experiment, after behavioural parity.
 - **Watchdog change adopted:** a capture failure is still restarted within the attempt budget, but no longer counts toward rt_watch's 6-consecutive-crash give-up. At these rates six failures in a row are plausible over a long run, and a give-up would leave a partial run. The watchdog logs the event as `policy-server capture failure`, and `perf.infra_loss` counts it as a crash.
+
+**Two-stream instability and right-arm priority (2026-12-15, 18:22–19:45).**
+- **Two streams, no lab compute (18:22–19:25):** the left reference run had 5 render stalls and 3 client crashes in 62 min. The right selection runs had 2 stalls and 4 capture failures in 34 min.
+- **Pause:** schedS10 paused the left stream at 19:25 (SIGSTOP, as schedS8 does).
+- **Hold:** the right arm passed selection at 19:31. Per owner item 6, schedS11 keeps the left stream paused until the right arm finishes (ARM_DONE or a pre-registered STOP), then resumes it with its log touched.
+- **schedS8 false trigger:** at 18:34 schedS8 matched a short-lived process whose command line contained its pattern, and it exited. While the left arm is held, its fit cannot start beside a right stream. Future watchers match the interpreter path anchored at the start and require the process to persist.
+- **Capture-failure streak:** the right fresh-replication run then failed at capture on 6 consecutive server starts (19:31–19:45), all on the same inductor-compiled partition (a cuDNN call, `CUDNN_STATUS_INTERNAL_ERROR_DEVICE_ALLOCATION_FAILED` during CUDA-graph recording). Under the old rt_watch rule this would have given up the run.

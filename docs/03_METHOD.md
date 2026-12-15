@@ -1545,6 +1545,16 @@ The remaining 15 tensors have |b| ≤ 0.10.
 
 *Next.* Selection runs strengths 0.5, 1, 1.5 and 2 in order on discovery scenes 1–10 from 200200 until one passes, then replicates that strength on fresh scenes 11–20 without refitting. It started at 18:22.
 
+**G4S.2 step 4b result: right-arm strength selection** (2026-12-15, 18:22–19:31; `g4s2_right/select.json`).
+- **Original model (`sel_orig`):** 20 competent discovery scenes from 24 seeds (200200–200223), 3 replicates each. Scenes 1–10 are used for selection and scenes 11–20 for fresh replication.
+- **Selected strength: 0.5**, the first one tried, which passed.
+  - Waiting with the right arm held: baseline 0.228.
+  - Paired change: −0.190 [−0.242, −0.144] over 10 scenes, against a required change of −0.057.
+  - Offline normal drift: 0.0089 (limit 0.06). Protected ratio: 0.997.
+  - Strengths 1.0–2.0 were not run, by design.
+- **Size:** the closed-loop effect at strength 0.5 is about 15 times the offline held-out estimate (−0.013). This matches the offline vs closed-loop discrepancy above.
+- **Not yet accepted:** acceptance requires the fresh replication on scenes 11–20 (no refit), then validation (202000) and the sealed final test (209000), with every preservation check.
+
 **G4S.2 steps 5–6: missing scenes and non-inferiority** (owner directive 2026-12-15; frozen before any validation or final-test run of either arm, with no outcome inspected).
 
 *Why.* The registered confirmation did not say what happens when the edited runs lack one of the original's competent scenes. That can happen through a hung-seed skip, an expert-check failure on a reference-eligible seed, or the seed budget. In code, such a gap raised an error. The rules below fill that undefined case conservatively. They change no threshold.
