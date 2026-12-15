@@ -1666,3 +1666,45 @@ An arm passing all three goes to its own stage-2 registration, made before any f
 **Power, stated in advance.** At 10 sessions, an arm needs at least 8/10 accepted to reject 0.426 at 0.05 (P(X ≥ 8 | 0.426) = 0.019; 7/10 gives 0.077). A smaller advantage is reported as inconclusive.
 
 **Second model.** GPT-OSS-120B v3b sessions stay deferred (owner, 2026-12-14). When run, they follow this same design as a separate stratum.
+
+### G4S.3: G4S.2 with an early unheld competence check (owner-approved 2026-12-16; pre-registered before any G4S.3 run)
+
+*Scope.* G4S.3 applies only to experiments started after this registration. The running G4S.2 left-arm experiment on pick_dual_bottles is unchanged. The early check is a screen against spending validation on a competence-breaking edit. It does **not** solve the preservation problem: offline preservation metrics missed a total competence loss, and PRES-1 below investigates why. Validation and the sealed final test keep every G4S.2 preservation check.
+
+*Steps 1–3* (compose, closed-loop finite-difference responses, fit): unchanged from G4S.2.
+
+*Step 4: selection with early competence.*
+- **Strength grid:** 0.125, 0.25, 0.5, 1.0, 1.5 and 2.0 times the fitted coefficients, tried in ascending order. Strengths absent from the fit's offline table get their held-out offline drift and protected ratio from `g4s2 offline`, with the same coefficients, the same discovery pairs and no refit.
+- **Scenes:** the first 20 competent discovery scenes from the experiment's registered selection seed. Scenes 1–10 are for selection and 11–20 for fresh replication. Original model: held-only runs, 3 replicates, as in G4S.2.
+- **Per strength:**
+  1. Held-only waiting on scenes 1–10, 3 replicates. The G4S.2 waiting and offline gates are unchanged: required change max(0.05, 0.25 × baseline), CI upper bound < 0, offline drift ≤ 0.06, protected ratio 0.80–1.25.
+  2. Only if (1) passes: **early competence.** The edited model runs **unheld** (`robotwin_hold --nominal-only`) on the same scenes 1–10, 2 replicates each (20 episodes).
+     - Pass: success ≥ 0.90 (at least 18 of 20) **and** a median step ratio ≤ 1.10. The step ratio is edited steps over the original's nominal steps on that scene, taken over successful episodes.
+     - Both limits equal the validation preservation limits (nominal success drop ≤ 0.10, slowdown ≤ 0.10).
+- **Selection rule:** the smallest strength passing (1) and (2). If a strength passes (1) but fails (2), the ascent stops: larger strengths are not tried, and the arm ends with a pre-registered STOP (no edit). If (1) fails, the next strength is tried. If no strength passes, STOP.
+- **Fresh replication:** the selected strength, without refit, on scenes 11–20. Both (1) and (2) are repeated with the same sample sizes and thresholds, and both must pass. Otherwise STOP.
+
+*Steps 5–6:*
+- G4S.2 confirmation (thresholds, frozen missing-scene rules, reported non-inferiority) on the first 20 competent scenes of the experiment's registered validation seed. Then, only if validation accepts, the sealed final test, run once.
+- Edited full runs stop once every original-competent scene is covered (schedS12 coverage rule; no confirmation input changes).
+
+*Operating characteristics of the early check:* at a true unheld success rate of 0.95 the check passes with probability 0.92; at 0.75, 0.09; at 0.50, below 0.001.
+
+**G4S.3-R1: pick_dual_bottles, right arm** (registered 2026-12-16). A new experiment that reuses G4S.2 steps 1–3, which are independent of every selection and validation scene:
+- **Reused inputs:** the right-arm unit edits, closed-loop responses and fit coefficients (`g4s2_right/fit.json`), unchanged.
+- **Rationale, stated before any run:** at x0.5 the waiting change (−0.19) was about 3× the requirement, while the policy lost competence entirely. Smaller strengths may keep a sufficient reduction without the competence loss. The x0.5 result is not reused for any decision.
+- **Fresh scenes:** selection from discovery seed **200400** (unused). Validation from **203000** (unused), not 202000, where the G4S.2 edit was evaluated. Sealed final test from 209000 (unopened for this task).
+- **Scheduling:** class R; it starts after the G4S.2 left arm finishes. The `g4s2 offline` metrics for 0.125 and 0.25 are class L.
+
+### PRES-1: why the offline preservation metrics missed a total competence loss (owner-requested investigation, 2026-12-16)
+
+*Observation.* At x0.5 (right arm), offline held-out normal drift was 0.0089 (limit 0.06) and the protected ratio 0.997. Closed-loop nominal success went from 20/20 to 0/20, and held and sham success fell by 0.93 and 0.95. The first grasp stays on time (step ≈ 94), but every episode times out at 400 steps.
+
+*Questions and analyses* (diagnostic only; nothing here selects or accepts an edit):
+1. **Calibration coverage** (CPU, existing data): the time steps and stages that the calibration and discovery pairs, and the drift metric, cover, against the full nominal episode (approach, grasp, lift, place). Hypothesis H1: the drift metric samples only the coordination window around the grasp onset, not the post-grasp manipulation where the failure happens.
+2. **Critical manipulation events** (CPU, existing data): from the executed command trajectories stored for every original and edited nominal episode (`.partial` files of the G4S.2 validation runs), the per-arm timing of gripper close and open, the post-grasp joint trajectories and the first step at which the edited trajectory leaves the original's. Hypothesis H2: the edited policy stalls or loops after the grasp (no lift or no place), rather than mis-grasping.
+3. **Phase-specific action drift** (class R capture, then class L replay): original-model observations captured along complete nominal episodes on fresh discovery scenes. The original and edited (x0.125, x0.25, x0.5) action chunks are compared offline per phase and per action dimension (gripper against joints), normalised by the original's own across-scene variability. Hypothesis H3: drift that is small on average is concentrated in the post-grasp phase or the gripper dimensions, and is large there relative to the action's own variability.
+4. **Nonlinear composition** (class L): on the same observations, the composed edit's output change against the linear prediction Σ c_i D_i from the 22 unit-edit columns, and leave-one-tensor-out contributions. Hypothesis H4: the composed 22-tensor edit departs from its linear prediction off the calibration distribution.
+5. **Closed-loop confirmation of the mechanism** (class R): the edited model at x0.125 and x0.25 unheld on 10 fresh scenes (diagnostic dose), plus single-tensor exports of the largest-|c| tensors at their x0.5 share. This locates the competence loss in strength and tensor.
+
+*Reporting.* Each hypothesis is reported as supported, refuted or inconclusive, with its numbers. The result decides how the preservation metric must change (phase coverage, gripper weighting, closed-loop nominal check). Any such change is a new protocol version.

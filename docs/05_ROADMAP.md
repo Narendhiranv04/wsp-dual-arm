@@ -50,6 +50,23 @@ Hard limit: 1,000 physical lines per project-owned file (owner decision, 2026-12
 - What changed, why, actual LOC by file and total; git diff summary; any deviations.
 - Scientific conclusion limited to evidence; decision required and exactly one next milestone.
 
+## Scope and workstreams (owner decision 2026-12-16)
+- **Scope:** simulation only. Real dual-xARM7 experiments are removed from the current project scope; no hardware gate remains. Embodiments: dual ALOHA-AgileX and dual Franka/FR3 in simulation (RoboTwin 2.0, DuoBench; Gym-ALOHA as fallback).
+- **No strict dependency on the first π0.5 success.** The fronts below progress independently, ordered by resource availability. Each keeps every scientific requirement: no policy training, persistent weight-only edits, preservation, independent validation and a sealed test.
+  1. **π0.5 editing and suppression** (RoboTwin): G4S.2 left arm (running); G4S.3 experiments; the PRES-1 preservation investigation.
+  2. **ACT cross-embodiment on DuoBench FR3.**
+  3. **Coordination taxonomy expansion** (further families, tasks and arms).
+  4. **Composition of verified edits** (E05, E03 and later accepted edits).
+  5. **Controlled localisation and agentic comparisons** (part B agent arms).
+  6. **Adaptive coordination and behavioural recomposition.**
+- **Resource classes and interleaving** (measured rules in `04_INFRASTRUCTURE.md`):
+  - **R**, a RoboTwin stream (policy server plus SAPIEN client): one at a time. Two in parallel were measured unstable (2026-12-15).
+  - **L**, lab GPU compute (compose, fit, offline replay, parity): never beside R; one at a time (host RAM).
+  - **Q**, local LLM serving for agent sessions: GPU compute, scheduled like L until its coexistence with R is measured.
+  - **C**, CPU-only work (analysis; ACT on CPU once its backend is admitted): runs beside anything, with thread caps.
+  - The scheduler fills R with the priority queue and inserts L/Q windows between R jobs.
+- **Efficiency audit:** completed as part of the infrastructure work (`04_INFRASTRUCTURE.md`).
+
 ## Current status
 - P0a (2026-12-08, complete): read-only local/remote/server/upstream audit. Measured: one 48 GB Blackwell GPU (compute capability 12.0) and adequate project storage; exact server details are kept private. Unresolved: RoboTwin pins `torch==2.4.1` and XPolicyLab ACT pins PyTorch 2.0/CUDA 11.8, both unlikely to support sm_120; the released π0.5 RoboTwin co-train checkpoint is an Orbax/JAX checkpoint (step 29999) served by openpi (`jax[cuda12]==0.5.3`, `torch==2.10.0`); no released ACT RoboTwin checkpoint found. GPU compatibility must be smoke-tested before large downloads.
 - P0b (2026-12-08, complete): numpy implementation of the section-C protected contrast edit and ridge variant (`src/wsp/edit.py`) and a hand-written SYNTHETIC dual-arm policy (`src/wsp/toy.py`); `python -m wsp.cli toy` prints the report, `pytest` runs 22 tests. Synthetic evidence only: it shows the operator behaves as derived when an editable, context-specific feature direction exists by construction. It is not evidence that real ACT/π0.5 representations contain such a direction.

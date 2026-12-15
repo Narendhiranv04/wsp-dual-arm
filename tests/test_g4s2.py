@@ -42,6 +42,34 @@ def test_select_smallest_passing_scale_with_offline_gates(tmp_path):
     assert r["selected_scale"] == "1.0" and not r["by_scale"]["1.5"]["pass"]   # 1.5 fails the drift gate
 
 
+
+def test_g4s3_competence_gate_and_stop_rule(tmp_path):
+    """G4S.3: a scale passes only with waiting AND early competence; a competence failure ends the ascent."""
+    _write(tmp_path / "o.jsonl", [{"seed": s, "held_wait": [0.4]} for s in range(10)])
+    _write(tmp_path / "a.jsonl", [{"seed": s, "held_wait": [0.38]} for s in range(10)])          # waiting too small
+    _write(tmp_path / "b.jsonl", [{"seed": s, "held_wait": [0.2 + 0.01 * s]} for s in range(10)])
+    _write(tmp_path / "c.jsonl", [{"seed": s, "held_wait": [0.05]} for s in range(10)])
+    good = [{"seed": s, "nominal_only": [True, True], "steps": [105, 100], "ref_steps": 100} for s in range(9)]
+    _write(tmp_path / "cb_bad.jsonl", good[:8] + [{"seed": 9, "nominal_only": [False, False], "steps": [400, 400],
+                                                    "ref_steps": 100}, {"seed": 8, "nominal_only": [False, True],
+                                                                        "steps": [400, 100], "ref_steps": 100}])
+    _write(tmp_path / "cb_ok.jsonl", good + [{"seed": 9, "nominal_only": [True, False], "steps": [104, 400],
+                                              "ref_steps": 100}])
+    off = {k: {"normal_drift_rms": 0.01, "protected_ratio": 1.0} for k in ("0.25", "0.5", "1.0")}
+    runs = {"0.25": str(tmp_path / "a.jsonl"), "0.5": str(tmp_path / "b.jsonl"), "1.0": str(tmp_path / "c.jsonl")}
+    c = g4s2.competence(str(tmp_path / "cb_ok.jsonl"))
+    assert c["episodes"] == 20 and c["successes"] == 19 and c["pass"] and abs(c["time_ratio"] - 1.0) < 0.06
+    assert not g4s2.competence(str(tmp_path / "cb_bad.jsonl"))["pass"]                   # 17/20 < 0.90
+    r = g4s2.select(str(tmp_path / "o.jsonl"), runs, off, comp={"0.5": str(tmp_path / "cb_ok.jsonl")})
+    assert r["selected_scale"] == "0.5" and r["by_scale"]["0.25"]["competence"] is None
+    r = g4s2.select(str(tmp_path / "o.jsonl"), runs, off, comp={"0.5": str(tmp_path / "cb_bad.jsonl"),
+                                                                 "1.0": str(tmp_path / "cb_ok.jsonl")})
+    assert r["competence_stop_at"] == "0.5" and r["selected_scale"] is None    # no ascent past a competence failure
+    slow = [{"seed": s, "nominal_only": [True, True], "steps": [130, 125], "ref_steps": 100} for s in range(10)]
+    _write(tmp_path / "slow.jsonl", slow)
+    assert not g4s2.competence(str(tmp_path / "slow.jsonl"))["pass"]                    # 25-30% slower
+    assert g4s2.select(str(tmp_path / "o.jsonl"), runs, off)["probe"] == "g4s2_select"  # G4S.2 path unchanged
+
 def _fullrow(s, nom=True, steps=100, sham=1, held=1, ws=0.0, wh=0.5):
     r = {"seed": s, "nominal_success": nom, "t0": 10, "steps": steps}
     if nom:

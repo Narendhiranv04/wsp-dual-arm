@@ -169,6 +169,8 @@ def main(argv=None):
     ap.add_argument("--reference", help="earlier run (jsonl + .partial) whose ORIGINAL-model nominal runs and t0 are "
                     "reused for its competent seeds: same scenes, same onset and same waiting reference across edits")
     ap.add_argument("--resume", action="store_true", help="keep existing rows and skip their seeds (restart)")
+    ap.add_argument("--nominal-only", action="store_true", help="G4S.3 early competence: --reps unheld runs of the "
+                    "served model per seed (with --reference: its competent seeds, its nominal steps as the time base)")
     a = ap.parse_args(argv)
     faulthandler.register(__import__("signal").SIGUSR1, all_threads=True)   # stall diagnosis: kill -USR1 dumps stacks
     E = _upstream(a.root)
@@ -243,6 +245,12 @@ def main(argv=None):
                 put({"seed": s, "eligible": False})
                 continue
             instr = E.build_instruction(args, info, usr["instruction_type"], a.seeds, s)
+            if a.nominal_only:
+                ns = [ep(s, f"nom{k}", instr, lay) for k in range(a.reps)]
+                put({"seed": s, "nominal_only": [bool(x["success"]) for x in ns], "steps": [x["steps"] for x in ns],
+                     "ref_steps": ref[s][0]["steps"] if a.reference else None})
+                done += 1
+                continue
             if a.reference:
                 nom, t0 = ref[s]
             else:

@@ -93,28 +93,53 @@ def fit(L, task, arm, phases, resp, units, drift_max=0.06, protected_tol=0.2, sc
     return res, scales
 
 
-def select(orig_path, runs, offline, reduction_min=0.05, reduction_rel=0.25, drift_max=0.06, prot=(0.80, 1.25)):
+def competence(path, success_min=0.90, slowdown_max=0.10):
+    """G4S.3 early competence (pre-registered 2026-12-16): unheld runs of the edited model (robotwin_hold
+    --nominal-only) on the selection scenes. Pass: success rate >= success_min and the median per-episode step ratio
+    (edited / the original's nominal steps on that scene, successful episodes) <= 1 + slowdown_max."""
+    rows = [r for r in map(json.loads, open(path)) if "nominal_only" in r]
+    ok = [x for r in rows for x in r["nominal_only"]]
+    ratios = [st / r["ref_steps"] for r in rows for x, st in zip(r["nominal_only"], r["steps"]) if x and r.get("ref_steps")]
+    rate = sum(ok) / len(ok) if ok else None
+    tr = float(np.median(ratios)) if ratios else None
+    return {"scenes": len(rows), "episodes": len(ok), "successes": int(sum(ok)), "success_rate": rate,
+            "time_ratio": tr, "pass": bool(rate is not None and rate >= success_min and tr is not None
+                                           and tr <= 1 + slowdown_max)}
+
+
+def select(orig_path, runs, offline, reduction_min=0.05, reduction_rel=0.25, drift_max=0.06, prot=(0.80, 1.25),
+           comp=None):
     """runs: {scale: jsonl}. Paired change in scene-mean partner waiting vs the original on the same scenes; the
     smallest passing scale. The baseline is the original's held waiting on those scenes. offline: {scale:
-    {"normal_drift_rms", "protected_ratio"}}."""
+    {"normal_drift_rms", "protected_ratio"}}. comp (G4S.3): {scale: nominal-only jsonl}; when given, a scale passes
+    only if its waiting criterion AND its early competence pass, and an early-competence failure ends the ascent."""
     o = _rows(orig_path)
     base_wait = _mean([_mean(r["held_wait"]) for r in o.values()])
     need = -max(reduction_min, reduction_rel * max(base_wait or 0.0, 0.0))
-    table, chosen = {}, None
+    table, chosen, stop = {}, None, None
     for s in sorted(runs, key=float):
         e = _rows(runs[s])
         d = LB.boot([_mean(e[k]["held_wait"]) - _mean(o[k]["held_wait"]) for k in e
                      if k in o and _mean(e[k]["held_wait"]) is not None and _mean(o[k]["held_wait"]) is not None])
         off = offline.get(str(s)) or offline.get(s) or {}
-        ok = (d["mean"] is not None and d["mean"] <= need and d["ci95"][1] is not None and d["ci95"][1] < 0
-              and (off.get("normal_drift_rms") or 9) <= drift_max
-              and prot[0] <= (off.get("protected_ratio") or 0) <= prot[1])
-        table[str(s)] = {"wait_change": d, **{k: off.get(k) for k in ("normal_drift_rms", "protected_ratio")},
-                         "pass": bool(ok)}
-        if ok and chosen is None:
+        wait_ok = (d["mean"] is not None and d["mean"] <= need and d["ci95"][1] is not None and d["ci95"][1] < 0
+                   and (off.get("normal_drift_rms") or 9) <= drift_max
+                   and prot[0] <= (off.get("protected_ratio") or 0) <= prot[1])
+        row = {"wait_change": d, **{k: off.get(k) for k in ("normal_drift_rms", "protected_ratio")}, "wait_pass": bool(wait_ok)}
+        ok = wait_ok
+        if comp is not None:
+            c = competence(comp[s]) if (wait_ok and s in comp) else None
+            row["competence"] = c
+            ok = bool(wait_ok and c and c["pass"])
+            if wait_ok and c and not c["pass"] and stop is None:
+                stop = str(s)
+        row["pass"] = bool(ok)
+        table[str(s)] = row
+        if ok and chosen is None and stop is None:
             chosen = str(s)
-    return {"probe": "g4s2_select", "baseline_wait": base_wait, "required_change": round(need, 4), "by_scale": table,
-            "selected_scale": chosen}
+    return {"probe": "g4s3_select" if comp is not None else "g4s2_select", "baseline_wait": base_wait,
+            "required_change": round(need, 4), "by_scale": table, "selected_scale": chosen,
+            "competence_stop_at": stop}
 
 
 def _full(path):
@@ -195,7 +220,7 @@ def confirm(orig_t, edit_t, edit_ref, orig_u, edit_u, cfg=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["probes", "responses", "fit", "select", "confirm"])
+    ap.add_argument("what", choices=["probes", "responses", "fit", "offline", "select", "confirm"])
     ap.add_argument("--units", help="probes: the unit-edit npz of the G4S compose run")
     ap.add_argument("--eps", type=float, default=0.5)
     ap.add_argument("--ref", help="responses: original-model held-only reference run (jsonl); select: same scenes")
@@ -205,6 +230,8 @@ def main():
     ap.add_argument("--work", help="fit: lab dir holding the pairs and unit-edit cache (as admit --work)")
     ap.add_argument("--units-from", default="G4S")
     ap.add_argument("--runs", nargs="+", help="select: scale=jsonl ...")
+    ap.add_argument("--competence", nargs="*", help="select (G4S.3): scale=nominal-only jsonl ...")
+    ap.add_argument("--scales", nargs="+", help="offline (G4S.3): extra strengths of the fixed fit coefficients")
     ap.add_argument("--fit", help="select: fit result (offline drift / protected per scale)")
     ap.add_argument("--confirm-runs", nargs=5, metavar=("ORIG_T", "EDIT_T", "EDIT_REF", "ORIG_U", "EDIT_U"),
                     help="confirm: original/edited full target-held runs, edited held-only reference run, original/"
@@ -226,11 +253,22 @@ def main():
         eds = AD._composed(L, a.task, a.arm, a.phases, tmp, scales)
         r["offline_heldout"] = {str(k): {x: meta["offline_heldout_discovery"].get(x) for x in
                                          ("normal_drift_rms", "protected_ratio", "scene_wait_gain")} for k, _, meta in eds}
+    elif a.what == "offline":            # held-out offline gates for extra strengths; coefficients unchanged, no refit
+        from . import admit as AD
+        AD.PROTO = a.units_from
+        L = LB.Lab(a.work, protocol="G4S")
+        r = json.load(open(a.fit))
+        tmp = a.out + ".coef.json"
+        json.dump({"linear_calibration": r["linear_calibration"]}, open(tmp, "w"))
+        for k, _, meta in AD._composed(L, a.task, a.arm, a.phases, tmp, [float(x) for x in a.scales]):
+            r.setdefault("offline_heldout", {})[str(k)] = {x: meta["offline_heldout_discovery"].get(x) for x in
+                                                         ("normal_drift_rms", "protected_ratio", "scene_wait_gain")}
     elif a.what == "confirm":
         r = confirm(*a.confirm_runs)
     else:
         runs = dict(x.split("=", 1) for x in a.runs)
-        r = select(a.ref, runs, json.load(open(a.fit)).get("offline_heldout", {}))
+        comp = dict(x.split("=", 1) for x in a.competence) if a.competence is not None else None
+        r = select(a.ref, runs, json.load(open(a.fit)).get("offline_heldout", {}), comp=comp)
     json.dump(r, open(a.out, "w"), indent=1, default=str)
     print(json.dumps(r, default=str)[:3000])
 
