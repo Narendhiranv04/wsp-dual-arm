@@ -1708,3 +1708,20 @@ An arm passing all three goes to its own stage-2 registration, made before any f
 5. **Closed-loop confirmation of the mechanism** (class R): the edited model at x0.125 and x0.25 unheld on 10 fresh scenes (diagnostic dose), plus single-tensor exports of the largest-|c| tensors at their x0.5 share. This locates the competence loss in strength and tensor.
 
 *Reporting.* Each hypothesis is reported as supported, refuted or inconclusive, with its numbers. The result decides how the preservation metric must change (phase coverage, gripper weighting, closed-loop nominal check). Any such change is a new protocol version.
+
+**PRES-1 interim results** (2026-12-16 01:00–01:30, CPU analyses of existing data; `pick_dual_bottles/pres1/{events,coverage}.json`, `python -m wsp.pres1`).
+
+*Analysis 2: critical events* (right arm x0.5, G4S.2 validation, 20 original-competent scenes; executed 14-dim commands).
+- **Divergence starts immediately.** The first step at which any command differs by more than 0.1 has a median of 6 between original and edited. Between two independent original runs on the same seeds it is 54, and 6 of 17 such pairs never differ by that much.
+- **The first window is outside calibration.** Mean absolute command difference at steps 0–30, a window the calibration never samples: joints 0.14 and 0.13 rad (left, right) between original and edited, against 0.014 and 0.013 between two original runs, about 10× larger. At steps 30–60 the difference is 0.28 and 0.32 against 0.011 and 0.009.
+- **Grasp events.** Both grippers close late (median step 90, against 59). After closing, the right gripper re-opens in 12 of 20 edited episodes and the left in 3 of 20, a drop or regrasp; the original never re-opens. Joint motion in the 60 steps after closing is similar (1.37 and 1.08 against 1.25 and 1.10), so the arms keep moving.
+- **Episode length.** Every edited episode runs to the 400-step limit; the original median is 110 steps.
+- **H2, revised.** The edited policy does not stall after a successful grasp. It deviates from the first action chunk onward, reaches the grasp about 30 steps late, and often loses the right-hand bottle.
+
+*Analysis 1: calibration coverage.*
+- **Pair samples:** calibration has 1,108 pairs from 36 episodes and discovery 496 from 16. They are queried every 10 steps from **t = 30 to 110**, about 9 per episode, with none below t = 30, and only along the original policy's own successful (sham) trajectories.
+- **Metric definition:** `normal_drift_rms` is the RMS over all 14 action dimensions and all 50 chunk steps of the base outputs, in normalized action units, on those samples.
+- **H1, supported** for the episode start: the window where closed-loop divergence begins (steps 0–30) is never sampled.
+- **H1, unmeasured** for off-distribution states: the edited policy's own states are not covered by construction. Neither part can be quantified further without new captures; analysis 3 will capture them.
+
+*Scheduled:* analyses 3–4 (phase and dimension drift on pair samples; linear against composed) run in the next lab-GPU window, beside the left fit (schedS13). Captures from steps 0–30 and of edited-policy states, and the closed-loop dose (analysis 5), are class R and are queued after the G4S.2 left arm.

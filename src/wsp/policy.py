@@ -19,6 +19,7 @@ def deterministic():
 
 
 def load(path, kind, device="cuda"):
+    device = os.environ.get("WSP_DEVICE", device)        # "cpu": class-C runs beside RoboTwin (CPU backend admission)
     if kind == "pi05":                                   # eager (no torch.compile): exact, reproducible replay
         from .pi05 import load as load_pi05
         return load_pi05(path, device)
